@@ -1,3 +1,4 @@
+import { Kandidatvurdering } from '../app/api/presenterte-kandidater-api/kandidatliste/[stillingsId]/kandidatliste.typer';
 import { mockedeKandidatlister } from '../mocks/mockKandidatliste';
 import { gotoApp } from './gotoApp';
 import {
@@ -28,24 +29,42 @@ test.describe('Sletting av kandidat', () => {
         kandidater: opprinneligListe.kandidater.slice(0, antall),
       };
       let slettinger = 0;
-      await page.route(`**/kandidatliste/${STILLING_ID}`, (route) =>
-        route.fulfill({ json: liste }),
-      );
-      await page.route('**/kandidatlister?*', (route) =>
-        route.fulfill({
+      let listehentingerEtterSletting = 0;
+      let oversiktshentingerEtterSletting = 0;
+      const fortsettHenting = Promise.withResolvers<void>();
+      const oppdatertTittel = `${tittel} – oppdatert`;
+      await page.route(`**/kandidatliste/${STILLING_ID}`, async (route) => {
+        if (slettinger > 0) {
+          listehentingerEtterSletting++;
+          await fortsettHenting.promise;
+        }
+        return route.fulfill({ json: liste });
+      });
+      await page.route('**/kandidatlister?*', (route) => {
+        expect(
+          new URL(route.request().url()).searchParams.get('virksomhetsnummer'),
+        ).toBe(VIRKSOMHET);
+        if (slettinger > 0) {
+          oversiktshentingerEtterSletting++;
+        }
+        return route.fulfill({
           json: [
             {
               kandidatliste: liste.kandidatliste,
               antallKandidater: liste.kandidater.length,
             },
           ],
-        }),
-      );
+        });
+      });
       await page.route(`**/kandidat/${KANDIDAT_ID}`, (route) => {
         expect(route.request().method()).toBe('DELETE');
         slettinger++;
         liste = {
           ...liste,
+          kandidatliste: {
+            ...liste.kandidatliste,
+            tittel: oppdatertTittel,
+          },
           kandidater: liste.kandidater.filter(
             ({ kandidat }) => kandidat.uuid !== KANDIDAT_ID,
           ),
@@ -63,14 +82,28 @@ test.describe('Sletting av kandidat', () => {
       });
       await slettKnapp.focus();
       await page.keyboard.press('Enter');
+      try {
+        await expect.poll(() => listehentingerEtterSletting).toBeGreaterThan(0);
+        await expect(
+          page.getByRole('dialog').getByRole('button', { name: 'Venter…' }),
+        ).toBeDisabled();
+      } finally {
+        fortsettHenting.resolve();
+      }
 
       await expect(page).toHaveURL(
         new RegExp(`/${STILLING_ID}\\?virksomhet=${VIRKSOMHET}#kandidatliste$`),
       );
       const overskrift = page.getByRole('heading', {
-        name: `Kandidater til stilling «${tittel}»`,
+        name: `Kandidater til stilling «${oppdatertTittel}»`,
       });
       await expect(overskrift).toBeFocused();
+      expect(listehentingerEtterSletting).toBeGreaterThan(0);
+      await expect(
+        page.getByRole('button', {
+          name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
+        }),
+      ).toBeVisible();
       await expect(
         page.getByRole('link', { name: 'Joare Mossby' }),
       ).toHaveCount(0);
@@ -94,6 +127,11 @@ test.describe('Sletting av kandidat', () => {
       await page
         .getByRole('link', { name: 'Alle rekrutteringsprosesser' })
         .click();
+      await expect(page).toHaveURL(new RegExp(`/\\?virksomhet=${VIRKSOMHET}$`));
+      await expect(
+        page.getByRole('link', { name: oppdatertTittel }),
+      ).toBeVisible();
+      expect(oversiktshentingerEtterSletting).toBeGreaterThan(0);
       await expect(
         page.getByText(
           `${antall - 1} kandidat${antall - 1 === 1 ? '' : 'er'}`,
@@ -103,7 +141,7 @@ test.describe('Sletting av kandidat', () => {
       await expect(
         page.getByText('Ingen aktive rekrutteringsprosesser'),
       ).toHaveCount(0);
-      await page.getByRole('link', { name: tittel }).click();
+      await page.getByRole('link', { name: oppdatertTittel }).click();
       await expect(
         page.getByRole('link', { name: 'Joare Mossby' }),
       ).toHaveCount(0);
@@ -144,6 +182,155 @@ test.describe('Sletting av kandidat', () => {
       await expect(
         page.getByRole('heading', { name: 'CV-en til Joare Mossby' }),
       ).toBeVisible();
+    });
+  }
+
+  test('viser hentefeil på riktig kandidatliste etter bekreftet sletting', async ({
+    page,
+  }) => {
+    let slettet = false;
+    let hentingerEtterSletting = 0;
+    await page.route(`**/kandidatliste/${STILLING_ID}`, (route) => {
+      if (slettet) {
+        hentingerEtterSletting++;
+        return route.fulfill({ status: 500, json: { message: 'Testfeil' } });
+      }
+      return route.fulfill({ json: opprinneligListe });
+    });
+    await page.route(`**/kandidat/${KANDIDAT_ID}`, (route) => {
+      slettet = true;
+      return route.fulfill({ status: 204 });
+    });
+    await gotoApp(
+      page,
+      `/${STILLING_ID}/kandidat/${KANDIDAT_ID}?virksomhet=${VIRKSOMHET}`,
+    );
+    await page.getByRole('button', { name: 'Slett kandidat' }).click();
+    await page.getByRole('button', { name: 'Slett', exact: true }).click();
+    await expect(page).toHaveURL(
+      new RegExp(`/${STILLING_ID}\\?virksomhet=${VIRKSOMHET}#kandidatliste$`),
+    );
+    await expect(
+      page.getByText('Feil ved henting av data', { exact: true }),
+    ).toBeVisible();
+    expect(hentingerEtterSletting).toBeGreaterThan(0);
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toHaveCount(0);
+  });
+});
+
+test.describe('Vurdering med radiovalg', () => {
+  const opprinneligListe = mockedeKandidatlister.find(
+    ({ kandidatliste }) => kandidatliste.stillingId === STILLING_ID,
+  )!;
+
+  for (const feilVedLagring of [false, true]) {
+    test(`${feilVedLagring ? 'viser feil og lar brukeren prøve igjen' : 'lagrer vurderingen og viser den ved retur'}`, async ({
+      page,
+      isMobile,
+    }) => {
+      let liste = structuredClone(opprinneligListe);
+      let skalFeile = feilVedLagring;
+      const lagringer: Kandidatvurdering[] = [];
+      await page.route(`**/kandidatliste/${STILLING_ID}`, (route) =>
+        route.fulfill({ json: liste }),
+      );
+      await page.route(`**/kandidat/${KANDIDAT_ID}/vurdering`, (route) => {
+        expect(route.request().method()).toBe('PUT');
+        const { arbeidsgiversVurdering } = route.request().postDataJSON();
+        lagringer.push(arbeidsgiversVurdering);
+        if (skalFeile) {
+          return route.fulfill({ status: 500, json: { message: 'Testfeil' } });
+        }
+        liste = {
+          ...liste,
+          kandidater: liste.kandidater.map((kandidat) =>
+            kandidat.kandidat.uuid === KANDIDAT_ID
+              ? {
+                  ...kandidat,
+                  kandidat: { ...kandidat.kandidat, arbeidsgiversVurdering },
+                }
+              : kandidat,
+          ),
+        };
+        return route.fulfill({ status: 204 });
+      });
+      await gotoApp(
+        page,
+        `/${STILLING_ID}/kandidat/${KANDIDAT_ID}?virksomhet=${VIRKSOMHET}`,
+      );
+      const gruppe = page.getByRole('radiogroup', {
+        name: /^Vurdering av kandidat til stilling/,
+      });
+      await expect(gruppe).toBeVisible();
+      await expect(gruppe.getByRole('radio')).toHaveCount(4);
+      await expect(gruppe.getByRole('radio').first()).toHaveAttribute(
+        'type',
+        'radio',
+      );
+      if (isMobile) {
+        await gruppe
+          .getByRole('radio', { name: 'Aktuell', exact: true })
+          .check();
+        await page.getByRole('button', { name: 'Endre vurdering' }).click();
+      } else {
+        await gruppe
+          .getByRole('radio', { name: 'Til vurdering', exact: true })
+          .press('ArrowDown');
+      }
+      if (feilVedLagring) {
+        await expect(
+          page.getByText('Det skjedde en feil ved endring av vurdering'),
+        ).toBeVisible();
+        expect(lagringer).toEqual([Kandidatvurdering.Aktuell]);
+        skalFeile = false;
+        if (isMobile) {
+          await page.getByRole('button', { name: 'Endre vurdering' }).click();
+        } else {
+          await page.getByRole('button', { name: 'Prøv igjen' }).click();
+        }
+      }
+      await expect(
+        gruppe.getByRole('radio', { name: 'Aktuell', exact: true }),
+      ).toBeChecked();
+      await expect
+        .poll(
+          () =>
+            liste.kandidater.find(
+              ({ kandidat }) => kandidat.uuid === KANDIDAT_ID,
+            )?.kandidat.arbeidsgiversVurdering,
+        )
+        .toBe(Kandidatvurdering.Aktuell);
+      if (!isMobile) {
+        await expect(
+          gruppe.getByRole('radio', { name: 'Aktuell', exact: true }),
+        ).toBeFocused();
+      }
+      if (!isMobile && !feilVedLagring) {
+        await gruppe
+          .getByRole('radio', { name: 'Aktuell', exact: true })
+          .press('ArrowDown');
+        await expect
+          .poll(
+            () =>
+              liste.kandidater.find(
+                ({ kandidat }) => kandidat.uuid === KANDIDAT_ID,
+              )?.kandidat.arbeidsgiversVurdering,
+          )
+          .toBe(Kandidatvurdering.IkkeAktuell);
+        await expect(
+          gruppe.getByRole('radio', { name: 'Ikke aktuell', exact: true }),
+        ).toBeFocused();
+      }
+      await page.getByRole('link', { name: 'Alle kandidater' }).click();
+      await page.getByRole('link', { name: 'Joare Mossby' }).click();
+      await expect(
+        gruppe.getByRole('radio', {
+          name: !isMobile && !feilVedLagring ? 'Ikke aktuell' : 'Aktuell',
+          exact: true,
+        }),
+      ).toBeChecked();
     });
   }
 });

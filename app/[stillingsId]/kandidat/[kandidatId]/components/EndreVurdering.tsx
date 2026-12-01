@@ -7,18 +7,10 @@ import {
 } from '../../../../api/presenterte-kandidater-api/kandidatliste/[stillingsId]/kandidatliste.typer';
 import { useUseKandidatliste } from '../../../../api/presenterte-kandidater-api/kandidatliste/[stillingsId]/useKandidatliste';
 import { KandidatlisteDTO } from '../../../../api/presenterte-kandidater-api/kandidatlister/kandidatlister.typer';
-import Vurderingsikon from '../../../components/Vurderingsikon';
 import { visVurdering } from '../KandidatVisning';
-import {
-  BodyShort,
-  Button,
-  Label,
-  Radio,
-  RadioGroup,
-  ToggleGroup,
-} from '@navikt/ds-react';
+import { BodyShort, Button, Radio, RadioGroup } from '@navikt/ds-react';
 import { logger } from '@navikt/next-logger';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 type Props = {
   kandidatId: string;
@@ -32,41 +24,45 @@ export default function EndreVurdering({
   vurdering,
 }: Props) {
   const [vurderingValgt, setVurderingValgt] = useState(vurdering);
+  const valgtRadio = useRef<HTMLInputElement>(null);
 
   const endreVurdering = useEndreVurdering(kandidatId);
   const { mutate } = useUseKandidatliste(kandidatliste.stillingId);
 
   async function handleSubmit() {
-    setVurdering(vurderingValgt);
+    await setVurdering(vurderingValgt);
   }
 
-  const setVurdering = (vurdering: string) => {
-    endreVurdering.trigger({ arbeidsgiversVurdering: vurdering }).then(() => {
-      mutate();
-    });
+  const setVurdering = async (nyVurdering: ArbeidsgiversVurderingDTO) => {
+    setVurderingValgt(nyVurdering);
+    try {
+      await endreVurdering.trigger({ arbeidsgiversVurdering: nyVurdering });
+    } catch (error) {
+      logger.error(error, 'Feil ved endring av vurdering');
+      return;
+    }
+    await mutate();
   };
 
-  if (endreVurdering.error) {
-    logger.error(
-      { error: endreVurdering.error },
-      'Feil ved endring av vurdering',
-    );
-  }
   return (
     <form action={handleSubmit}>
       <div className='hidden md:block print:hidden '>
-        <ToggleGroup
-          className='bg-white'
-          label={`Vurdering av kandidat til stilling «${kandidatliste.tittel}»`}
-          value={vurdering}
+        <RadioGroup
+          legend={`Vurdering av kandidat til stilling «${kandidatliste.tittel}»`}
+          value={vurderingValgt}
           onChange={setVurdering}
+          readOnly={endreVurdering.isMutating}
         >
           {Object.values(Kandidatvurdering).map((valg) => (
-            <ToggleGroup.Item key={valg} value={valg}>
-              <Vurderingsvalg vurdering={valg} />
-            </ToggleGroup.Item>
+            <Radio
+              key={valg}
+              value={valg}
+              ref={valg === vurderingValgt ? valgtRadio : undefined}
+            >
+              {visVurdering(valg)}
+            </Radio>
           ))}
-        </ToggleGroup>
+        </RadioGroup>
       </div>
       <RadioGroup
         className='md:hidden print:hidden [&_label]:py-2 [&_button]:mt-4'
@@ -94,23 +90,19 @@ export default function EndreVurdering({
       <input type='hidden' name='handling' value='endre-vurdering' />
 
       {endreVurdering.error && (
-        <BodyShort aria-live='assertive' className='mt-2 text-red-700'>
-          Det skjedde en feil ved endring av vurdering
-        </BodyShort>
+        <>
+          <BodyShort aria-live='assertive' className='mt-2 text-red-700'>
+            Det skjedde en feil ved endring av vurdering
+          </BodyShort>
+          <Button
+            type='submit'
+            className='hidden md:inline-flex mt-4'
+            onClick={() => valgtRadio.current?.focus()}
+          >
+            Prøv igjen
+          </Button>
+        </>
       )}
     </form>
-  );
-}
-
-type VurderingsvalgProps = {
-  vurdering: Kandidatvurdering;
-};
-
-function Vurderingsvalg({ vurdering }: VurderingsvalgProps) {
-  return (
-    <Label as='span' className='navds-toggle-group__button-inner'>
-      <Vurderingsikon vurdering={vurdering} />
-      {visVurdering(vurdering)}
-    </Label>
   );
 }

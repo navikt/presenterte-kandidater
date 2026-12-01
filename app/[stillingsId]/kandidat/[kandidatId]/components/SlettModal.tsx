@@ -4,14 +4,11 @@ import { useSlettKandidat } from '../../../../api/presenterte-kandidater-api/kan
 import { KandidatCvDTO } from '../../../../api/presenterte-kandidater-api/kandidatliste/[stillingsId]/kandidatliste.typer';
 import { useUseKandidatliste } from '../../../../api/presenterte-kandidater-api/kandidatliste/[stillingsId]/useKandidatliste';
 import { useApplikasjonContext } from '@/app/ApplikasjonsContext';
-import {
-  kandidatlisterEndepunkt,
-  KandidatlisterDTO,
-} from '@/app/api/presenterte-kandidater-api/kandidatlister/kandidatlister.typer';
+import { kandidatlisterEndepunkt } from '@/app/api/presenterte-kandidater-api/kandidatlister/kandidatlister.typer';
 import { BodyLong, BodyShort, Button, Modal } from '@navikt/ds-react';
 import { logger } from '@navikt/next-logger';
 import { useRouter } from 'next/navigation';
-import { useRef } from 'react';
+import { useActionState, useRef } from 'react';
 import { useSWRConfig } from 'swr';
 
 type Props = {
@@ -29,6 +26,7 @@ export default function Slettemodal({ cv, kandidatId, stillingsId }: Props) {
   const slettAction = useSlettKandidat(kandidatId);
 
   const { mutate } = useUseKandidatliste(stillingsId);
+  const [, slettKandidat, sletter] = useActionState(handleSubmit, undefined);
 
   async function handleSubmit() {
     try {
@@ -38,34 +36,13 @@ export default function Slettemodal({ cv, kandidatId, stillingsId }: Props) {
       return;
     }
 
-    await mutate(
-      (data) =>
-        data && {
-          ...data,
-          kandidater: data.kandidater.filter(
-            ({ kandidat }) => kandidat.uuid !== kandidatId,
-          ),
-        },
-      { revalidate: false },
-    );
     if (valgtOrganisasjonsnummer) {
-      await oppdaterCache<KandidatlisterDTO>(
+      await oppdaterCache(
         kandidatlisterEndepunkt(valgtOrganisasjonsnummer),
-        (data) =>
-          data?.map((sammendrag) =>
-            sammendrag.kandidatliste.stillingId === stillingsId
-              ? {
-                  ...sammendrag,
-                  antallKandidater: Math.max(
-                    0,
-                    sammendrag.antallKandidater - 1,
-                  ),
-                }
-              : sammendrag,
-          ),
-        { revalidate: false },
+        undefined,
       );
     }
+    await mutate();
     const query = new URLSearchParams();
     if (valgtOrganisasjonsnummer) {
       query.set('virksomhet', valgtOrganisasjonsnummer);
@@ -95,7 +72,7 @@ export default function Slettemodal({ cv, kandidatId, stillingsId }: Props) {
           <BodyLong>Du kan ikke angre på dette.</BodyLong>
 
           <form
-            action={handleSubmit}
+            action={slettKandidat}
             className='flex justify-end items-center gap-4'
           >
             <Button
@@ -106,7 +83,7 @@ export default function Slettemodal({ cv, kandidatId, stillingsId }: Props) {
               Avbryt
             </Button>
             <Button
-              loading={slettAction.isMutating}
+              loading={sletter}
               type='submit'
               name='handling'
               value='slett'

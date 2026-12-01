@@ -1,5 +1,8 @@
 import { KandidatlisterDTO } from '../app/api/presenterte-kandidater-api/kandidatlister/kandidatlister.typer';
-import { mockedeKandidatlistesammendrag } from '../mocks/mockKandidatliste';
+import {
+  mockedeKandidatlister,
+  mockedeKandidatlistesammendrag,
+} from '../mocks/mockKandidatliste';
 import { mockedeOrganisasjoner } from '../mocks/mockOrganisasjoner';
 import { gotoApp } from './gotoApp';
 import { tilgjengelighetstest } from '@navikt/toi-next-frontend/a11y';
@@ -40,7 +43,7 @@ test.describe('Automatisk virksomhetsvalg', () => {
     });
   });
 
-  test('velger første virksomhet med åpen prosess og gjenbruker data', async ({
+  test('velger første virksomhet med åpen prosess og oppdaterer oversikten', async ({
     page,
   }) => {
     await gotoApp(page);
@@ -59,6 +62,7 @@ test.describe('Automatisk virksomhetsvalg', () => {
       førsteVirksomhet,
       andreVirksomhet,
       VIRKSOMHET,
+      VIRKSOMHET,
     ]);
   });
 
@@ -76,7 +80,14 @@ test.describe('Automatisk virksomhetsvalg', () => {
     });
     await gotoApp(page);
     await expect(page).toHaveURL(new RegExp(`virksomhet=${andreVirksomhet}$`));
-    expect(forespørsler).toEqual([førsteVirksomhet, andreVirksomhet]);
+    await expect(
+      page.getByRole('link', { name: aktiveLister[0].kandidatliste.tittel }),
+    ).toBeVisible();
+    expect(forespørsler).toEqual([
+      førsteVirksomhet,
+      andreVirksomhet,
+      andreVirksomhet,
+    ]);
   });
 
   test('bevarer eksplisitt virksomhet uten aktive prosesser', async ({
@@ -130,6 +141,7 @@ test.describe('Automatisk virksomhetsvalg', () => {
       førsteVirksomhet,
       andreVirksomhet,
       VIRKSOMHET,
+      førsteVirksomhet,
     ]);
   });
 
@@ -154,6 +166,83 @@ test.describe('Automatisk virksomhetsvalg', () => {
     await expect(
       page.getByText('Ingen aktive rekrutteringsprosesser'),
     ).toBeVisible();
+  });
+
+  test('henter oppdrag på nytt ved retur og beholder manuelt valgt virksomhet', async ({
+    page,
+  }) => {
+    let status: 'ÅPEN' | 'LUKKET' = 'LUKKET';
+    const liste = {
+      ...aktiveLister[0],
+      kandidatliste: {
+        ...aktiveLister[0].kandidatliste,
+        virksomhetsnummer: andreVirksomhet,
+      },
+    };
+    await page.route(
+      `**/kandidatliste/${liste.kandidatliste.stillingId}`,
+      (route) =>
+        route.fulfill({
+          json: {
+            ...mockedeKandidatlister.find(
+              ({ kandidatliste }) =>
+                kandidatliste.stillingId === liste.kandidatliste.stillingId,
+            ),
+            kandidatliste: liste.kandidatliste,
+          },
+        }),
+    );
+    await page.route('**/kandidatlister?*', (route) => {
+      const virksomhet = new URL(route.request().url()).searchParams.get(
+        'virksomhetsnummer',
+      )!;
+      forespørsler.push(virksomhet);
+      return route.fulfill({
+        json:
+          virksomhet === andreVirksomhet
+            ? [{ ...liste, kandidatliste: { ...liste.kandidatliste, status } }]
+            : [],
+      });
+    });
+    await gotoApp(page, `/?virksomhet=${andreVirksomhet}`);
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toBeVisible();
+    await page.getByRole('link', { name: liste.kandidatliste.tittel }).click();
+    await expect(
+      page.getByRole('link', { name: 'Alle rekrutteringsprosesser' }),
+    ).toBeVisible();
+    status = 'ÅPEN';
+    await page
+      .getByRole('link', { name: 'Alle rekrutteringsprosesser' })
+      .click();
+    await expect(
+      page.getByRole('heading', {
+        name: 'Aktive rekrutteringsprosesser',
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('link', { name: liste.kandidatliste.tittel }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Ingen avsluttede rekrutteringsprosesser'),
+    ).toBeVisible();
+    await expect(page).toHaveURL(
+      new RegExp(`/\\?virksomhet=${andreVirksomhet}$`),
+    );
+    await expect(
+      page.getByRole('button', {
+        name: /BALLSTAD OG HAMARØY.*åpne virksomhetsmeny/i,
+      }),
+    ).toBeVisible();
+    expect(
+      forespørsler.filter((orgnr) => orgnr === andreVirksomhet).length,
+    ).toBeGreaterThan(1);
+    expect(forespørsler.every((orgnr) => orgnr === andreVirksomhet)).toBe(true);
   });
 
   test('avklarer virksomhet etter samtykke uten å legge null i URL-en', async ({

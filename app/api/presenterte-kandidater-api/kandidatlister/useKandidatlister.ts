@@ -6,12 +6,12 @@ import {
   kandidatlisterEndepunkt,
   KandidatlisterSchema,
 } from './kandidatlister.typer';
-import useSWRImmutable from 'swr/immutable';
+import useSWR from 'swr';
 
 export const useUseKandidatlister = (virksomhetsNummer: string | null) => {
-  return useSWRImmutable(
+  return useSWR(
     virksomhetsNummer ? kandidatlisterEndepunkt(virksomhetsNummer) : null,
     getAPIwithSchema(KandidatlisterSchema),
-    { shouldRetryOnError: skalPrøvePåNytt },
+    { shouldRetryOnError: skalPrøvePåNytt, dedupingInterval: 0 },
   );
 };
