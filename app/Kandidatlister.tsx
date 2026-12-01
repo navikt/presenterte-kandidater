@@ -8,19 +8,11 @@ import VisKandidatlistesammendrag from './components/VisKandidatlistesammendrag'
 import { FileParagraphIcon } from '@navikt/aksel-icons';
 import { BodyShort, Heading, LinkCard } from '@navikt/ds-react';
 import NextLink from 'next/link';
-import { useRouter } from 'next/navigation';
 import * as React from 'react';
 
 const Kandidatlister: React.FC = () => {
-  const { valgtOrganisasjonsnummer, organisasjoner } = useApplikasjonContext();
-  const router = useRouter();
+  const { valgtOrganisasjonsnummer } = useApplikasjonContext();
   const hook = useUseKandidatlister(valgtOrganisasjonsnummer);
-
-  React.useEffect(() => {
-    if (organisasjoner && valgtOrganisasjonsnummer) {
-      router.push(`?virksomhet=${valgtOrganisasjonsnummer}`);
-    }
-  }, [organisasjoner, valgtOrganisasjonsnummer, router]);
 
   if (!valgtOrganisasjonsnummer) {
     return <IngenOrganisasjoner />;

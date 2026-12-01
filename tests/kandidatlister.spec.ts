@@ -1,8 +1,270 @@
+import { KandidatlisterDTO } from '../app/api/presenterte-kandidater-api/kandidatlister/kandidatlister.typer';
+import { mockedeKandidatlistesammendrag } from '../mocks/mockKandidatliste';
+import { mockedeOrganisasjoner } from '../mocks/mockOrganisasjoner';
 import { gotoApp } from './gotoApp';
 import { tilgjengelighetstest } from '@navikt/toi-next-frontend/a11y';
 import { expect, test } from '@playwright/test';
 
 const VIRKSOMHET = '811076902';
+
+test.describe('Automatisk virksomhetsvalg', () => {
+  const førsteVirksomhet = '811076422';
+  const andreVirksomhet = '811076732';
+  const organisasjoner = mockedeOrganisasjoner.slice(0, 4);
+  const aktiveLister = mockedeKandidatlistesammendrag(VIRKSOMHET);
+  let forespørsler: string[];
+
+  test.beforeEach(async ({ page }) => {
+    forespørsler = [];
+    await page.route('**/organisasjoner', (route) =>
+      route.fulfill({ json: organisasjoner }),
+    );
+    await page.route('**/kandidatlister?*', (route) => {
+      const virksomhet = new URL(route.request().url()).searchParams.get(
+        'virksomhetsnummer',
+      )!;
+      forespørsler.push(virksomhet);
+      return route.fulfill({
+        json:
+          virksomhet === VIRKSOMHET
+            ? aktiveLister
+            : aktiveLister.map((liste) => ({
+                ...liste,
+                kandidatliste: {
+                  ...liste.kandidatliste,
+                  virksomhetsnummer: virksomhet,
+                  status: 'LUKKET',
+                },
+              })),
+      });
+    });
+  });
+
+  test('velger første virksomhet med åpen prosess og gjenbruker data', async ({
+    page,
+  }) => {
+    await gotoApp(page);
+    await expect(page).toHaveURL(
+      `http://localhost:${process.env.PLAYWRIGHT_PORT || '1337'}/?virksomhet=${VIRKSOMHET}`,
+    );
+    await expect(
+      page.getByRole('link', { name: aktiveLister[0].kandidatliste.tittel }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('button', {
+        name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
+      }),
+    ).toBeVisible();
+    expect(forespørsler).toEqual([
+      førsteVirksomhet,
+      andreVirksomhet,
+      VIRKSOMHET,
+    ]);
+  });
+
+  test('stopper ved første aktive virksomhet i opprinnelig rekkefølge', async ({
+    page,
+  }) => {
+    await page.route('**/kandidatlister?*', (route) => {
+      const virksomhet = new URL(route.request().url()).searchParams.get(
+        'virksomhetsnummer',
+      )!;
+      forespørsler.push(virksomhet);
+      return route.fulfill({
+        json: virksomhet === førsteVirksomhet ? [] : aktiveLister,
+      });
+    });
+    await gotoApp(page);
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${andreVirksomhet}$`));
+    expect(forespørsler).toEqual([førsteVirksomhet, andreVirksomhet]);
+  });
+
+  test('bevarer eksplisitt virksomhet uten aktive prosesser', async ({
+    page,
+  }) => {
+    await gotoApp(page, `/?virksomhet=${førsteVirksomhet}`);
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${førsteVirksomhet}$`));
+    expect(forespørsler).toEqual([førsteVirksomhet]);
+  });
+
+  test('bevarer manuelt valg og synkroniserer velgeren ved tilbake-navigasjon', async ({
+    page,
+  }) => {
+    await gotoApp(page);
+    await page.getByRole('button', { name: /åpne virksomhetsmeny/i }).click();
+    await page
+      .getByRole('dialog', { name: 'Virksomhetsvelger' })
+      .getByText('BALLSTAD OG EIDSLANDET', { exact: true })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${førsteVirksomhet}$`));
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+    await expect(
+      page.getByRole('button', {
+        name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
+      }),
+    ).toBeVisible();
+  });
+
+  test('bruker tidligere standardvalg når ingen har aktive prosesser', async ({
+    page,
+  }) => {
+    await page.route('**/kandidatlister?*', (route) => {
+      forespørsler.push(
+        new URL(route.request().url()).searchParams.get('virksomhetsnummer')!,
+      );
+      return route.fulfill({ json: [] });
+    });
+    await gotoApp(page);
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${førsteVirksomhet}$`));
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toBeVisible();
+    expect(forespørsler).toEqual([
+      førsteVirksomhet,
+      andreVirksomhet,
+      VIRKSOMHET,
+    ]);
+  });
+
+  test('virksomhetsbytte fra en stilling går til oversikten for valgt virksomhet', async ({
+    page,
+  }) => {
+    await gotoApp(page);
+    await page
+      .getByRole('link', { name: aktiveLister[0].kandidatliste.tittel })
+      .click();
+    await expect(
+      page.getByRole('link', { name: 'Alle rekrutteringsprosesser' }),
+    ).toBeVisible();
+    await page.getByRole('button', { name: /åpne virksomhetsmeny/i }).click();
+    await page
+      .getByRole('dialog', { name: 'Virksomhetsvelger' })
+      .getByText('BALLSTAD OG EIDSLANDET', { exact: true })
+      .click();
+    await expect(page).toHaveURL(
+      new RegExp(`/\\?virksomhet=${førsteVirksomhet}$`),
+    );
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toBeVisible();
+  });
+
+  test('avklarer virksomhet etter samtykke uten å legge null i URL-en', async ({
+    page,
+  }) => {
+    let harSamtykket = false;
+    await page.route('**/hentsamtykke', (route) =>
+      route.fulfill({ json: { harSamtykket } }),
+    );
+    await page.route('**/samtykke', (route) => {
+      harSamtykket = true;
+      return route.fulfill({ json: {} });
+    });
+    await gotoApp(page);
+    await page
+      .getByRole('checkbox', { name: 'Jeg har lest og godtar vilkårene.' })
+      .check();
+    expect(forespørsler).toEqual([]);
+    await page.getByRole('button', { name: 'Godta vilkår' }).click();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+    await expect(
+      page.getByRole('link', { name: aktiveLister[0].kandidatliste.tittel }),
+    ).toBeVisible();
+  });
+
+  test('viser lasting, ikke tomtilstand, mens virksomheten avklares', async ({
+    page,
+  }) => {
+    const svar = Promise.withResolvers<KandidatlisterDTO>();
+    await page.route(
+      `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+      async (route) => {
+        await route.fulfill({ json: await svar.promise });
+      },
+    );
+    const forespørsel = page.waitForRequest(
+      `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+    );
+    const lasting = gotoApp(page);
+    await forespørsel;
+    await expect(page.getByRole('img', { name: 'Venter…' })).toBeVisible();
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+    svar.resolve([]);
+    await lasting;
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+  });
+
+  test('et eksplisitt valg under lasting overstyres ikke av et sent svar', async ({
+    page,
+  }) => {
+    const svar = Promise.withResolvers<KandidatlisterDTO>();
+    const ferdig = Promise.withResolvers<void>();
+    await page.route(
+      `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+      async (route) => {
+        await route.fulfill({ json: await svar.promise });
+        ferdig.resolve();
+      },
+    );
+    const forespørsel = page.waitForRequest(
+      `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+    );
+    const lasting = gotoApp(page);
+    await forespørsel;
+    await page.evaluate(
+      (virksomhet) =>
+        window.history.pushState(null, '', `/?virksomhet=${virksomhet}`),
+      andreVirksomhet,
+    );
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toBeVisible();
+    svar.resolve(aktiveLister);
+    await ferdig.promise;
+    await lasting;
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${andreVirksomhet}$`));
+    await expect(
+      page.getByRole('button', {
+        name: /BALLSTAD OG HAMARØY.*åpne virksomhetsmeny/i,
+      }),
+    ).toBeVisible();
+  });
+
+  for (const status of [403, 500]) {
+    test(`viser ${status}-feil i stedet for å hoppe over virksomheten`, async ({
+      page,
+    }) => {
+      await page.route(
+        `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+        (route) => route.fulfill({ status, json: { message: 'Testfeil' } }),
+      );
+      await gotoApp(page);
+      await expect(
+        page.getByText(
+          status === 403
+            ? 'Du har ikke rett tilgang i Altinn'
+            : 'Feil ved henting av data',
+          { exact: status !== 403 },
+        ),
+      ).toBeVisible();
+      await expect(
+        page.getByText('Ingen aktive rekrutteringsprosesser'),
+      ).toHaveCount(0);
+      expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+      expect(forespørsler).toEqual([]);
+    });
+  }
+});
 
 test.describe('Kandidatlister', () => {
   test.beforeEach(async ({ page }) => {

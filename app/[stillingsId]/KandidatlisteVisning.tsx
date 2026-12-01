@@ -32,6 +32,14 @@ const KandidatlisteVisning: React.FC<KandidatlisteVisningProps> = ({
 }) => {
   const { valgtOrganisasjonsnummer } = useApplikasjonContext();
   const hook = useUseKandidatliste(stillingsId);
+  const fokuserOverskrift = React.useCallback(
+    (overskrift: HTMLHeadingElement | null) => {
+      if (window.location.hash === '#kandidatliste') {
+        overskrift?.focus();
+      }
+    },
+    [],
+  );
 
   return (
     <SWRLaster
@@ -72,6 +80,9 @@ const KandidatlisteVisning: React.FC<KandidatlisteVisningProps> = ({
               className='-mx-4 flex flex-col gap-6 md:m-0 md:p-10 bg-white'
             >
               <Heading
+                id='kandidatliste'
+                tabIndex={-1}
+                ref={fokuserOverskrift}
                 aria-label={`Kandidater til stilling «${tittel}»`}
                 level='2'
                 size='medium'

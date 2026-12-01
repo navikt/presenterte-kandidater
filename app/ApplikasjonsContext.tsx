@@ -1,15 +1,17 @@
 'use client';
 
 import { useHentSamtykke } from './api/presenterte-kandidater-api/hentsamtykke/useHentSamtykke';
+import { useUseKandidatlister } from './api/presenterte-kandidater-api/kandidatlister/useKandidatlister';
 import {
   OrganisasjonerDTO,
   useUseOrganisasjoner,
 } from './api/presenterte-kandidater-api/organisasjoner/useOrganisasjoner';
+import SWRLaster from './components/SWRLaster';
 import Samtykke from './samtykke/page';
 import { getBasePath } from './util/miljø';
 import { Loader } from '@navikt/ds-react';
 import { configureLogger } from '@navikt/next-logger';
-import { useQueryState } from 'nuqs';
+import { useRouter, useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
 configureLogger({ basePath: getBasePath() });
@@ -27,35 +29,95 @@ export interface ApplikasjonsContextProps {
   children?: React.ReactNode | undefined;
 }
 
+function StandardOrganisasjon({
+  organisasjoner,
+  velg,
+  indeks = 0,
+}: {
+  organisasjoner: OrganisasjonerDTO;
+  velg: (orgnr: string) => void;
+  indeks?: number;
+}) {
+  const orgnr = organisasjoner[indeks].OrganizationNumber;
+  const hook = useUseKandidatlister(orgnr);
+  const harAktivProsess = hook.data?.some(
+    ({ kandidatliste }) => kandidatliste.status === 'ÅPEN',
+  );
+  const erSiste = indeks === organisasjoner.length - 1;
+
+  React.useEffect(() => {
+    if (!hook.data || hook.error) {
+      return;
+    }
+    if (harAktivProsess) {
+      velg(orgnr);
+    } else if (erSiste) {
+      velg(organisasjoner[0].OrganizationNumber);
+    }
+  }, [
+    hook.data,
+    hook.error,
+    harAktivProsess,
+    erSiste,
+    organisasjoner,
+    orgnr,
+    velg,
+  ]);
+
+  return (
+    <SWRLaster hook={hook}>
+      {() =>
+        harAktivProsess || erSiste ? (
+          <Loader />
+        ) : (
+          <StandardOrganisasjon
+            organisasjoner={organisasjoner}
+            velg={velg}
+            indeks={indeks + 1}
+          />
+        )
+      }
+    </SWRLaster>
+  );
+}
+
 export const ApplikasjonsContextProvider: React.FC<
   ApplikasjonsContextProps
 > = ({ children }) => {
-  const { data, isLoading } = useUseOrganisasjoner();
+  const organisasjoner = useUseOrganisasjoner();
+  const { data, isLoading } = organisasjoner;
   const samtykke = useHentSamtykke();
 
-  const [orgnummer, setOrgnummer] = useQueryState('virksomhet');
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const orgnummer = searchParams.get('virksomhet');
 
   const oppdaterOrgnummer = React.useCallback(
-    (nyttOrgnummer: string) => {
+    (nyttOrgnummer: string, erstattHistorikk = false) => {
       if (nyttOrgnummer === orgnummer) {
         return;
       }
-      void setOrgnummer(nyttOrgnummer);
+      const query = new URLSearchParams(searchParams);
+      query.set('virksomhet', nyttOrgnummer);
+      if (erstattHistorikk) {
+        router.replace(`?${query}`);
+      } else {
+        router.push(`?${query}`);
+      }
     },
-    [orgnummer, setOrgnummer],
+    [orgnummer, router, searchParams],
+  );
+  const velgStandardOrganisasjon = React.useCallback(
+    (orgnr: string) => oppdaterOrgnummer(orgnr, true),
+    [oppdaterOrgnummer],
   );
 
-  React.useEffect(() => {
-    if (orgnummer || !data || data.length === 0) {
-      return;
-    }
-    const underenheter = data.filter(
-      (organisasjon) => !!organisasjon.ParentOrganizationNumber,
-    );
-    if (underenheter.length > 0 && underenheter[0].OrganizationNumber) {
-      void setOrgnummer(underenheter[0].OrganizationNumber);
-    }
-  }, [orgnummer, data, setOrgnummer]);
+  const underenheter = React.useMemo(
+    () =>
+      data?.filter((organisasjon) => !!organisasjon.ParentOrganizationNumber) ??
+      [],
+    [data],
+  );
 
   const contextVerdi = React.useMemo(
     () => ({
@@ -75,9 +137,24 @@ export const ApplikasjonsContextProvider: React.FC<
   }
 
   return (
-    <ApplikasjonsContext.Provider value={contextVerdi}>
-      {samtykke?.data?.harSamtykket ? children : <Samtykke />}
-    </ApplikasjonsContext.Provider>
+    <SWRLaster hook={organisasjoner}>
+      {() => (
+        <SWRLaster hook={samtykke}>
+          {({ harSamtykket }) =>
+            harSamtykket && !orgnummer && underenheter.length > 0 ? (
+              <StandardOrganisasjon
+                organisasjoner={underenheter}
+                velg={velgStandardOrganisasjon}
+              />
+            ) : (
+              <ApplikasjonsContext.Provider value={contextVerdi}>
+                {harSamtykket ? children : <Samtykke />}
+              </ApplikasjonsContext.Provider>
+            )
+          }
+        </SWRLaster>
+      )}
+    </SWRLaster>
   );
 };
 

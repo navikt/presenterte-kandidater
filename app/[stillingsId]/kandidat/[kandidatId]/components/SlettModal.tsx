@@ -3,10 +3,16 @@
 import { useSlettKandidat } from '../../../../api/presenterte-kandidater-api/kandidat/[kandidatId]/useSlettKandidat';
 import { KandidatCvDTO } from '../../../../api/presenterte-kandidater-api/kandidatliste/[stillingsId]/kandidatliste.typer';
 import { useUseKandidatliste } from '../../../../api/presenterte-kandidater-api/kandidatliste/[stillingsId]/useKandidatliste';
+import { useApplikasjonContext } from '@/app/ApplikasjonsContext';
+import {
+  kandidatlisterEndepunkt,
+  KandidatlisterDTO,
+} from '@/app/api/presenterte-kandidater-api/kandidatlister/kandidatlister.typer';
 import { BodyLong, BodyShort, Button, Modal } from '@navikt/ds-react';
 import { logger } from '@navikt/next-logger';
 import { useRouter } from 'next/navigation';
 import { useRef } from 'react';
+import { useSWRConfig } from 'swr';
 
 type Props = {
   kandidatId: string;
@@ -17,25 +23,54 @@ type Props = {
 export default function Slettemodal({ cv, kandidatId, stillingsId }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const router = useRouter();
+  const { valgtOrganisasjonsnummer } = useApplikasjonContext();
+  const { mutate: oppdaterCache } = useSWRConfig();
 
   const slettAction = useSlettKandidat(kandidatId);
 
   const { mutate } = useUseKandidatliste(stillingsId);
 
   async function handleSubmit() {
-    slettAction.trigger().then(() => {
-      mutate().then(() => {
-        router.push(`/${stillingsId}`);
-      });
-    });
-  }
+    try {
+      await slettAction.trigger();
+    } catch (error) {
+      logger.error(error, 'Feil ved sletting av kandidat');
+      return;
+    }
 
-  if (slettAction.data) {
-    router.push(`/${stillingsId}`);
-  }
-
-  if (slettAction.error) {
-    logger.error(slettAction.error, 'Feil ved sletting av kandidat');
+    await mutate(
+      (data) =>
+        data && {
+          ...data,
+          kandidater: data.kandidater.filter(
+            ({ kandidat }) => kandidat.uuid !== kandidatId,
+          ),
+        },
+      { revalidate: false },
+    );
+    if (valgtOrganisasjonsnummer) {
+      await oppdaterCache<KandidatlisterDTO>(
+        kandidatlisterEndepunkt(valgtOrganisasjonsnummer),
+        (data) =>
+          data?.map((sammendrag) =>
+            sammendrag.kandidatliste.stillingId === stillingsId
+              ? {
+                  ...sammendrag,
+                  antallKandidater: Math.max(
+                    0,
+                    sammendrag.antallKandidater - 1,
+                  ),
+                }
+              : sammendrag,
+          ),
+        { revalidate: false },
+      );
+    }
+    const query = new URLSearchParams();
+    if (valgtOrganisasjonsnummer) {
+      query.set('virksomhet', valgtOrganisasjonsnummer);
+    }
+    router.push(`/${stillingsId}?${query}#kandidatliste`);
   }
 
   return (

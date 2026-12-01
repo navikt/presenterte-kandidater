@@ -59,7 +59,11 @@ export default function Samtykke() {
       .trigger()
       .then(() => {
         hentSamtykke.mutate().then(() => {
-          router.push(`/?virksomhet=${valgtOrganisasjonsnummer}`);
+          router.push(
+            valgtOrganisasjonsnummer
+              ? `/?virksomhet=${valgtOrganisasjonsnummer}`
+              : '/',
+          );
         });
       })
       .catch(() => {
