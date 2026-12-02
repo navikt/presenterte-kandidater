@@ -269,6 +269,24 @@ test.describe('Vurdering med radiovalg', () => {
         'type',
         'radio',
       );
+      if (feilVedLagring) {
+        await gruppe
+          .getByRole('radio', { name: 'Aktuell', exact: true })
+          .evaluate((radio) => {
+            if (!(radio instanceof HTMLInputElement) || !radio.form) {
+              throw new Error('Radiovalget må tilhøre vurderingsskjemaet');
+            }
+            const skjema = radio.form;
+            skjema.addEventListener('reset', () => {
+              queueMicrotask(() => {
+                skjema.setAttribute(
+                  'data-valg-etter-reset',
+                  String(radio.checked),
+                );
+              });
+            });
+          });
+      }
       if (isMobile) {
         await gruppe
           .getByRole('radio', { name: 'Aktuell', exact: true })
@@ -294,6 +312,11 @@ test.describe('Vurdering med radiovalg', () => {
       await expect(
         gruppe.getByRole('radio', { name: 'Aktuell', exact: true }),
       ).toBeChecked();
+      if (feilVedLagring) {
+        await expect(
+          page.locator('form').filter({ has: gruppe }),
+        ).toHaveAttribute('data-valg-etter-reset', 'true');
+      }
       await expect
         .poll(
           () =>

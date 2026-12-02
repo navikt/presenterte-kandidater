@@ -44,8 +44,9 @@ export default function EndreVurdering({
     await mutate();
   };
 
+  // Form actions utløser native reset, som ellers overstyrer radiovalget.
   return (
-    <form action={handleSubmit}>
+    <form action={handleSubmit} onReset={(event) => event.preventDefault()}>
       <div className='hidden md:block print:hidden '>
         <RadioGroup
           legend={`Vurdering av kandidat til stilling «${kandidatliste.tittel}»`}
