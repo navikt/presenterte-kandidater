@@ -39,14 +39,39 @@ function StandardOrganisasjon({
   indeks?: number;
 }) {
   const orgnr = organisasjoner[indeks].OrganizationNumber;
-  const hook = useUseKandidatlister(orgnr);
+  const hook = useUseKandidatlister(orgnr, false);
+  const { mutate } = hook;
+  const oppslag = React.useRef<{
+    orgnr: string;
+    ferdig: ReturnType<typeof mutate>;
+  } | null>(null);
+  const [avklartOrgnummer, settAvklartOrgnummer] = React.useState<
+    string | null
+  >(null);
+  const harHentet = avklartOrgnummer === orgnr;
   const harAktivProsess = hook.data?.some(
     ({ kandidatliste }) => kandidatliste.status === 'ÅPEN',
   );
   const erSiste = indeks === organisasjoner.length - 1;
 
   React.useEffect(() => {
-    if (!hook.data || hook.error) {
+    let aktiv = true;
+    // Cache kan være tilgjengelig før SWRs mount-revalidering starter.
+    if (oppslag.current?.orgnr !== orgnr) {
+      oppslag.current = { orgnr, ferdig: mutate() };
+    }
+    void oppslag.current.ferdig.then(() => {
+      if (aktiv) {
+        settAvklartOrgnummer(orgnr);
+      }
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, [mutate, orgnr]);
+
+  React.useEffect(() => {
+    if (!harHentet || hook.isValidating || !hook.data || hook.error) {
       return;
     }
     if (harAktivProsess) {
@@ -55,6 +80,8 @@ function StandardOrganisasjon({
       velg(organisasjoner[0].OrganizationNumber);
     }
   }, [
+    harHentet,
+    hook.isValidating,
     hook.data,
     hook.error,
     harAktivProsess,
@@ -63,6 +90,10 @@ function StandardOrganisasjon({
     orgnr,
     velg,
   ]);
+
+  if (!harHentet) {
+    return <Loader />;
+  }
 
   return (
     <SWRLaster hook={hook}>

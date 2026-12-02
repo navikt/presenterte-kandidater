@@ -8,10 +8,17 @@ import {
 } from './kandidatlister.typer';
 import useSWR from 'swr';
 
-export const useUseKandidatlister = (virksomhetsNummer: string | null) => {
+export const useUseKandidatlister = (
+  virksomhetsNummer: string | null,
+  revaliderVedMount?: boolean,
+) => {
   return useSWR(
     virksomhetsNummer ? kandidatlisterEndepunkt(virksomhetsNummer) : null,
     getAPIwithSchema(KandidatlisterSchema),
-    { shouldRetryOnError: skalPrøvePåNytt, dedupingInterval: 0 },
+    {
+      shouldRetryOnError: skalPrøvePåNytt,
+      dedupingInterval: 0,
+      revalidateOnMount: revaliderVedMount,
+    },
   );
 };

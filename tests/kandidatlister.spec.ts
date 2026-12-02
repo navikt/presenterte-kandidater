@@ -145,6 +145,139 @@ test.describe('Automatisk virksomhetsvalg', () => {
     ]);
   });
 
+  test('venter på ferske data før en tidligere aktiv virksomhet velges på nytt', async ({
+    page,
+  }) => {
+    const svar = Promise.withResolvers<KandidatlisterDTO>();
+    let harCache = false;
+    await page.route('**/kandidatlister?*', async (route) => {
+      const virksomhet = new URL(route.request().url()).searchParams.get(
+        'virksomhetsnummer',
+      )!;
+      forespørsler.push(virksomhet);
+      await route.fulfill({
+        json:
+          virksomhet === førsteVirksomhet
+            ? harCache
+              ? await svar.promise
+              : aktiveLister
+            : aktiveLister,
+      });
+    });
+    await gotoApp(page, `/?virksomhet=${førsteVirksomhet}`);
+    await expect(
+      page.getByRole('link', { name: aktiveLister[0].kandidatliste.tittel }),
+    ).toBeVisible();
+    harCache = true;
+    const oppslag = page.waitForRequest(
+      `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+    );
+    await page.evaluate(() => window.history.pushState(null, '', '/'));
+    await oppslag;
+    try {
+      expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+      await expect(page.getByRole('img', { name: 'Venter…' })).toBeVisible();
+      await expect(
+        page.getByText('Ingen aktive rekrutteringsprosesser'),
+      ).toHaveCount(0);
+    } finally {
+      svar.resolve([]);
+    }
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${andreVirksomhet}$`));
+    await expect(
+      page.getByRole('link', { name: aktiveLister[0].kandidatliste.tittel }),
+    ).toBeVisible();
+    await expect
+      .poll(() => forespørsler)
+      .toEqual([
+        førsteVirksomhet,
+        førsteVirksomhet,
+        andreVirksomhet,
+        andreVirksomhet,
+      ]);
+  });
+
+  for (const resultat of ['aktiv', 'fallback', 403, 500] as const) {
+    test(`venter på ferskt siste oppslag med cache før ${resultat}`, async ({
+      page,
+    }) => {
+      const svar = Promise.withResolvers<void>();
+      let harCache = false;
+      await page.route('**/kandidatlister?*', async (route) => {
+        const virksomhet = new URL(route.request().url()).searchParams.get(
+          'virksomhetsnummer',
+        )!;
+        forespørsler.push(virksomhet);
+        if (harCache && virksomhet === VIRKSOMHET) {
+          await svar.promise;
+          await route.fulfill({
+            status: typeof resultat === 'number' ? resultat : 200,
+            json:
+              typeof resultat === 'number'
+                ? { message: 'Testfeil' }
+                : resultat === 'aktiv'
+                  ? aktiveLister
+                  : [],
+          });
+        } else {
+          await route.fulfill({ json: [] });
+        }
+      });
+      await gotoApp(page, `/?virksomhet=${VIRKSOMHET}`);
+      await expect(
+        page.getByText('Ingen aktive rekrutteringsprosesser'),
+      ).toBeVisible();
+      harCache = true;
+      const oppslag = page.waitForRequest(
+        `**/kandidatlister?virksomhetsnummer=${VIRKSOMHET}`,
+      );
+      await page.evaluate(() => window.history.pushState(null, '', '/'));
+      await oppslag;
+      try {
+        expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+        await expect(page.getByRole('img', { name: 'Venter…' })).toBeVisible();
+        await expect(
+          page.getByText('Ingen aktive rekrutteringsprosesser'),
+        ).toHaveCount(0);
+      } finally {
+        svar.resolve();
+      }
+      if (typeof resultat === 'number') {
+        await expect(
+          page.getByText(
+            resultat === 403
+              ? 'Du har ikke rett tilgang i Altinn'
+              : 'Feil ved henting av data',
+            { exact: resultat !== 403 },
+          ),
+        ).toBeVisible();
+        expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+        await expect
+          .poll(() => forespørsler)
+          .toEqual([VIRKSOMHET, førsteVirksomhet, andreVirksomhet, VIRKSOMHET]);
+      } else {
+        const valgt = resultat === 'aktiv' ? VIRKSOMHET : førsteVirksomhet;
+        await expect(page).toHaveURL(new RegExp(`virksomhet=${valgt}$`));
+        await expect(
+          resultat === 'aktiv'
+            ? page.getByRole('link', {
+                name: aktiveLister[0].kandidatliste.tittel,
+              })
+            : page.getByText('Ingen aktive rekrutteringsprosesser'),
+        ).toBeVisible();
+        await expect
+          .poll(() => forespørsler)
+          .toEqual([
+            VIRKSOMHET,
+            førsteVirksomhet,
+            andreVirksomhet,
+            VIRKSOMHET,
+            valgt,
+          ]);
+      }
+    });
+  }
+
   test('virksomhetsbytte fra en stilling går til oversikten for valgt virksomhet', async ({
     page,
   }) => {
