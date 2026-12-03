@@ -14,7 +14,11 @@ import { useRouter } from 'next/navigation';
 import { FunctionComponent, useCallback, useMemo } from 'react';
 
 const Header: FunctionComponent = () => {
-  const { organisasjoner, valgtOrganisasjonsnummer } = useApplikasjonContext();
+  const {
+    organisasjoner,
+    valgtOrganisasjonsnummer,
+    registrerManueltVirksomhetsvalg,
+  } = useApplikasjonContext();
   const router = useRouter();
 
   const organisasjonstre = useMemo(
@@ -31,9 +35,10 @@ const Header: FunctionComponent = () => {
       if (organisasjon.orgnr === visningsOrgnummer) {
         return;
       }
+      registrerManueltVirksomhetsvalg();
       router.push(`/?virksomhet=${organisasjon.orgnr}`);
     },
-    [router, visningsOrgnummer],
+    [registrerManueltVirksomhetsvalg, router, visningsOrgnummer],
   );
 
   if (!organisasjoner) {
@@ -56,6 +61,7 @@ const Header: FunctionComponent = () => {
               .closest('button[aria-pressed="true"]')
               ?.closest('#VirksomhetsvelgerPopup')
           ) {
+            registrerManueltVirksomhetsvalg();
             router.push(`/?virksomhet=${visningsOrgnummer}`);
           }
         }}

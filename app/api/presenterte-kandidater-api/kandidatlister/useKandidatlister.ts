@@ -19,6 +19,8 @@ export const useUseKandidatlister = (
       shouldRetryOnError: skalPrøvePåNytt,
       dedupingInterval: 0,
       revalidateOnMount: revaliderVedMount,
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
     },
   );
 };

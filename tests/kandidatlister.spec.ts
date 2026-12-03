@@ -6,9 +6,33 @@ import {
 import { mockedeOrganisasjoner } from '../mocks/mockOrganisasjoner';
 import { gotoApp } from './gotoApp';
 import { tilgjengelighetstest } from '@navikt/toi-next-frontend/a11y';
-import { expect, test } from '@playwright/test';
+import { expect, Page, test } from '@playwright/test';
 
 const VIRKSOMHET = '811076902';
+
+async function ventPåEffekter(page: Page) {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+}
+
+async function utløsBakgrunnshendelse(
+  page: Page,
+  hendelse: 'fokus' | 'nettretur',
+) {
+  // Passer SWRs fokus-throttle uten å vente i sanntid eller endre timerne.
+  await page.clock.setFixedTime(new Date(Date.now() + 60_000));
+  if (hendelse === 'fokus') {
+    await page.evaluate(() => window.dispatchEvent(new FocusEvent('focus')));
+  } else {
+    await page.context().setOffline(true);
+    await page.context().setOffline(false);
+  }
+  await ventPåEffekter(page);
+}
 
 test.describe('Automatisk virksomhetsvalg', () => {
   const førsteVirksomhet = '811076422';
@@ -436,6 +460,190 @@ test.describe('Automatisk virksomhetsvalg', () => {
     await lasting;
     await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
   });
+
+  for (const hendelse of ['fokus', 'nettretur'] as const) {
+    test(`${hendelse} under senere søk beholder søketrinn og request-antall`, async ({
+      page,
+    }) => {
+      const svar = Promise.withResolvers<void>();
+      await page.route('**/kandidatlister?*', async (route) => {
+        const virksomhet = new URL(route.request().url()).searchParams.get(
+          'virksomhetsnummer',
+        )!;
+        forespørsler.push(virksomhet);
+        if (virksomhet === VIRKSOMHET) {
+          await svar.promise;
+        }
+        await route.fulfill({
+          json: virksomhet === VIRKSOMHET ? aktiveLister : [],
+        });
+      });
+      const oppslag = page.waitForRequest(
+        `**/kandidatlister?virksomhetsnummer=${VIRKSOMHET}`,
+      );
+      await gotoApp(page);
+      await oppslag;
+      const velger = page.getByRole('button', {
+        name: /åpne virksomhetsmeny/i,
+      });
+      await velger.focus();
+      const opprinneligVelger = await velger.evaluateHandle(
+        (element) => element,
+      );
+      try {
+        await utløsBakgrunnshendelse(page, hendelse);
+        expect(forespørsler).toEqual([
+          førsteVirksomhet,
+          andreVirksomhet,
+          VIRKSOMHET,
+        ]);
+        await expect(velger).toBeFocused();
+        expect(
+          await opprinneligVelger.evaluate((element) => element.isConnected),
+        ).toBe(true);
+      } finally {
+        svar.resolve();
+      }
+      await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+      await expect(
+        page.getByRole('link', { name: aktiveLister[0].kandidatliste.tittel }),
+      ).toBeVisible();
+      await expect
+        .poll(() => forespørsler)
+        .toEqual([førsteVirksomhet, andreVirksomhet, VIRKSOMHET, VIRKSOMHET]);
+    });
+
+    test(`${hendelse} i ferdig oversikt beholder DOM, fokus og request-antall`, async ({
+      page,
+    }) => {
+      await gotoApp(page, `/?virksomhet=${VIRKSOMHET}`);
+      const lenke = page.getByRole('link', {
+        name: aktiveLister[0].kandidatliste.tittel,
+      });
+      await expect(lenke).toBeVisible();
+      await lenke.focus();
+      const opprinneligLenke = await lenke.evaluateHandle((element) => element);
+      const svar = Promise.withResolvers<void>();
+      await page.route('**/kandidatlister?*', async (route) => {
+        forespørsler.push(VIRKSOMHET);
+        await svar.promise;
+        await route.fulfill({ json: aktiveLister });
+      });
+      try {
+        await utløsBakgrunnshendelse(page, hendelse);
+        await expect(lenke).toBeFocused();
+        expect(
+          await opprinneligLenke.evaluate((element) => element.isConnected),
+        ).toBe(true);
+        expect(forespørsler).toEqual([VIRKSOMHET]);
+      } finally {
+        svar.resolve();
+      }
+    });
+  }
+
+  for (const tastatur of [true, false]) {
+    for (const [manueltValg, resultat] of [
+      [førsteVirksomhet, 'aktiv'],
+      [andreVirksomhet, 'aktiv'],
+      [andreVirksomhet, 'fallback'],
+    ] as const) {
+      test(`manuelt ${manueltValg} med ${tastatur ? 'tastatur' : 'peker/touch'} før navigasjonscommit vinner over ${resultat}`, async ({
+        page,
+        isMobile,
+      }) => {
+        const svar = Promise.withResolvers<void>();
+        const navigasjon = Promise.withResolvers<void>();
+        const navigasjonStartet = Promise.withResolvers<void>();
+        const navigasjoner: string[] = [];
+        await page.route(
+          `**/kandidatlister?virksomhetsnummer=${VIRKSOMHET}`,
+          async (route) => {
+            forespørsler.push(VIRKSOMHET);
+            await svar.promise;
+            await route.fulfill({
+              json: resultat === 'aktiv' ? aktiveLister : [],
+            });
+          },
+        );
+        await page.route('**/?virksomhet=*', async (route) => {
+          if (route.request().headers().rsc !== '1') {
+            await route.continue();
+            return;
+          }
+          const virksomhet = new URL(route.request().url()).searchParams.get(
+            'virksomhet',
+          )!;
+          navigasjoner.push(virksomhet);
+          const response = await route.fetch();
+          if (virksomhet === manueltValg) {
+            navigasjonStartet.resolve();
+            await navigasjon.promise;
+          }
+          await route.fulfill({ response });
+        });
+        const oppslag = page.waitForRequest(
+          `**/kandidatlister?virksomhetsnummer=${VIRKSOMHET}`,
+        );
+        await gotoApp(page);
+        await oppslag;
+        await page
+          .getByRole('button', { name: /åpne virksomhetsmeny/i })
+          .click();
+        const valg = page
+          .getByRole('dialog', { name: 'Virksomhetsvelger' })
+          .getByRole('button')
+          .filter({
+            hasText:
+              manueltValg === førsteVirksomhet
+                ? 'BALLSTAD OG EIDSLANDET'
+                : 'BALLSTAD OG HAMARØY',
+          });
+        try {
+          if (tastatur) {
+            await valg.press('Enter');
+          } else if (isMobile) {
+            await valg.tap();
+          } else {
+            await valg.click();
+          }
+          await navigasjonStartet.promise;
+          expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(
+            false,
+          );
+          const ferdig = page.waitForResponse(
+            `**/kandidatlister?virksomhetsnummer=${VIRKSOMHET}`,
+          );
+          svar.resolve();
+          await (await ferdig).finished();
+          await ventPåEffekter(page);
+          expect(navigasjoner).toEqual([manueltValg]);
+        } finally {
+          svar.resolve();
+          navigasjon.resolve();
+        }
+        await expect(page).toHaveURL(new RegExp(`virksomhet=${manueltValg}$`));
+        await expect(
+          page.getByText('Ingen aktive rekrutteringsprosesser'),
+        ).toBeVisible();
+
+        // Et senere besøk uten eksplisitt valg skal starte et nytt, ferskt søk.
+        await page.evaluate(() => window.history.pushState(null, '', '/'));
+        const automatiskValg =
+          resultat === 'aktiv' ? VIRKSOMHET : førsteVirksomhet;
+        await expect(page).toHaveURL(
+          new RegExp(`virksomhet=${automatiskValg}$`),
+        );
+        await expect(
+          resultat === 'aktiv'
+            ? page.getByRole('link', {
+                name: aktiveLister[0].kandidatliste.tittel,
+              })
+            : page.getByText('Ingen aktive rekrutteringsprosesser'),
+        ).toBeVisible();
+      });
+    }
+  }
 
   for (const tastatur of [true, false]) {
     for (const status of [200, 403, 500]) {

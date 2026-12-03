@@ -11,7 +11,7 @@ import Samtykke from './samtykke/page';
 import { getBasePath } from './util/miljø';
 import { Loader } from '@navikt/ds-react';
 import { configureLogger } from '@navikt/next-logger';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import * as React from 'react';
 
 configureLogger({ basePath: getBasePath() });
@@ -20,6 +20,7 @@ interface IApplikasjonsContext {
   organisasjoner?: OrganisasjonerDTO;
   valgtOrganisasjonsnummer: string | null;
   settValgtOrganisasjonsnummer: (orgnr: string) => void;
+  registrerManueltVirksomhetsvalg: () => void;
   velgStandardOrganisasjon: (orgnr: string) => void;
 }
 export const ApplikasjonsContext = React.createContext<
@@ -121,8 +122,20 @@ export const ApplikasjonsContextProvider: React.FC<
   const samtykke = useHentSamtykke();
 
   const searchParams = useSearchParams();
+  const pathname = usePathname();
   const router = useRouter();
   const orgnummer = searchParams.get('virksomhet');
+  const manueltVirksomhetsvalg = React.useRef(false);
+
+  React.useLayoutEffect(() => {
+    // Sperren gjelder frem til navigasjonen committes, ikke senere auto-søk.
+    manueltVirksomhetsvalg.current = false;
+  }, [pathname, searchParams]);
+
+  const registrerManueltVirksomhetsvalg = React.useCallback(() => {
+    // Også effekter fra siste render må se valget før router.push er ferdig.
+    manueltVirksomhetsvalg.current = true;
+  }, []);
 
   const oppdaterOrgnummer = React.useCallback(
     (nyttOrgnummer: string, erstattHistorikk = false) => {
@@ -140,7 +153,11 @@ export const ApplikasjonsContextProvider: React.FC<
     [orgnummer, router, searchParams],
   );
   const velgStandardOrganisasjon = React.useCallback(
-    (orgnr: string) => oppdaterOrgnummer(orgnr, true),
+    (orgnr: string) => {
+      if (!manueltVirksomhetsvalg.current) {
+        oppdaterOrgnummer(orgnr, true);
+      }
+    },
     [oppdaterOrgnummer],
   );
 
@@ -149,9 +166,16 @@ export const ApplikasjonsContextProvider: React.FC<
       organisasjoner: data,
       valgtOrganisasjonsnummer: orgnummer,
       settValgtOrganisasjonsnummer: oppdaterOrgnummer,
+      registrerManueltVirksomhetsvalg,
       velgStandardOrganisasjon,
     }),
-    [data, orgnummer, oppdaterOrgnummer, velgStandardOrganisasjon],
+    [
+      data,
+      orgnummer,
+      oppdaterOrgnummer,
+      registrerManueltVirksomhetsvalg,
+      velgStandardOrganisasjon,
+    ],
   );
 
   if (isLoading || samtykke.isLoading) {
