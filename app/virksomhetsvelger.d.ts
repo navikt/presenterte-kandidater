@@ -7,6 +7,10 @@ declare module '@navikt/virksomhetsvelger' {
     underenheter: Organisasjon[];
   }
 
+  export function flatUtHierarki(
+    organisasjonstre: Organisasjon[],
+  ): Organisasjon[];
+
   export const Banner: ComponentType<{
     tittel: string;
     children?: ReactNode;

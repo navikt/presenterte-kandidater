@@ -20,6 +20,7 @@ interface IApplikasjonsContext {
   organisasjoner?: OrganisasjonerDTO;
   valgtOrganisasjonsnummer: string | null;
   settValgtOrganisasjonsnummer: (orgnr: string) => void;
+  velgStandardOrganisasjon: (orgnr: string) => void;
 }
 export const ApplikasjonsContext = React.createContext<
   IApplikasjonsContext | undefined
@@ -143,20 +144,14 @@ export const ApplikasjonsContextProvider: React.FC<
     [oppdaterOrgnummer],
   );
 
-  const underenheter = React.useMemo(
-    () =>
-      data?.filter((organisasjon) => !!organisasjon.ParentOrganizationNumber) ??
-      [],
-    [data],
-  );
-
   const contextVerdi = React.useMemo(
     () => ({
       organisasjoner: data,
       valgtOrganisasjonsnummer: orgnummer,
       settValgtOrganisasjonsnummer: oppdaterOrgnummer,
+      velgStandardOrganisasjon,
     }),
-    [data, orgnummer, oppdaterOrgnummer],
+    [data, orgnummer, oppdaterOrgnummer, velgStandardOrganisasjon],
   );
 
   if (isLoading || samtykke.isLoading) {
@@ -171,18 +166,11 @@ export const ApplikasjonsContextProvider: React.FC<
     <SWRLaster hook={organisasjoner}>
       {() => (
         <SWRLaster hook={samtykke}>
-          {({ harSamtykket }) =>
-            harSamtykket && !orgnummer && underenheter.length > 0 ? (
-              <StandardOrganisasjon
-                organisasjoner={underenheter}
-                velg={velgStandardOrganisasjon}
-              />
-            ) : (
-              <ApplikasjonsContext.Provider value={contextVerdi}>
-                {harSamtykket ? children : <Samtykke />}
-              </ApplikasjonsContext.Provider>
-            )
-          }
+          {({ harSamtykket }) => (
+            <ApplikasjonsContext.Provider value={contextVerdi}>
+              {harSamtykket ? children : <Samtykke />}
+            </ApplikasjonsContext.Provider>
+          )}
         </SWRLaster>
       )}
     </SWRLaster>
@@ -198,3 +186,24 @@ export const useApplikasjonContext = () => {
   }
   return context;
 };
+
+export function ApplikasjonsInnhold({ children }: ApplikasjonsContextProps) {
+  const { organisasjoner, valgtOrganisasjonsnummer, velgStandardOrganisasjon } =
+    useApplikasjonContext();
+  const underenheter = React.useMemo(
+    () =>
+      organisasjoner?.filter(
+        (organisasjon) => !!organisasjon.ParentOrganizationNumber,
+      ) ?? [],
+    [organisasjoner],
+  );
+
+  return !valgtOrganisasjonsnummer && underenheter.length > 0 ? (
+    <StandardOrganisasjon
+      organisasjoner={underenheter}
+      velg={velgStandardOrganisasjon}
+    />
+  ) : (
+    children
+  );
+}

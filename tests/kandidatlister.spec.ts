@@ -58,12 +58,9 @@ test.describe('Automatisk virksomhetsvalg', () => {
         name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
       }),
     ).toBeVisible();
-    expect(forespørsler).toEqual([
-      førsteVirksomhet,
-      andreVirksomhet,
-      VIRKSOMHET,
-      VIRKSOMHET,
-    ]);
+    await expect
+      .poll(() => forespørsler)
+      .toEqual([førsteVirksomhet, andreVirksomhet, VIRKSOMHET, VIRKSOMHET]);
   });
 
   test('stopper ved første aktive virksomhet i opprinnelig rekkefølge', async ({
@@ -83,11 +80,9 @@ test.describe('Automatisk virksomhetsvalg', () => {
     await expect(
       page.getByRole('link', { name: aktiveLister[0].kandidatliste.tittel }),
     ).toBeVisible();
-    expect(forespørsler).toEqual([
-      førsteVirksomhet,
-      andreVirksomhet,
-      andreVirksomhet,
-    ]);
+    await expect
+      .poll(() => forespørsler)
+      .toEqual([førsteVirksomhet, andreVirksomhet, andreVirksomhet]);
   });
 
   test('bevarer eksplisitt virksomhet uten aktive prosesser', async ({
@@ -98,13 +93,19 @@ test.describe('Automatisk virksomhetsvalg', () => {
       page.getByText('Ingen aktive rekrutteringsprosesser'),
     ).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`virksomhet=${førsteVirksomhet}$`));
-    expect(forespørsler).toEqual([førsteVirksomhet]);
+    await expect.poll(() => forespørsler).toEqual([førsteVirksomhet]);
   });
 
   test('bevarer manuelt valg og synkroniserer velgeren ved tilbake-navigasjon', async ({
     page,
   }) => {
     await gotoApp(page);
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+    await expect(
+      page.getByRole('button', {
+        name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
+      }),
+    ).toBeVisible();
     await page.getByRole('button', { name: /åpne virksomhetsmeny/i }).click();
     await page
       .getByRole('dialog', { name: 'Virksomhetsvelger' })
@@ -137,12 +138,14 @@ test.describe('Automatisk virksomhetsvalg', () => {
     await expect(
       page.getByText('Ingen aktive rekrutteringsprosesser'),
     ).toBeVisible();
-    expect(forespørsler).toEqual([
-      førsteVirksomhet,
-      andreVirksomhet,
-      VIRKSOMHET,
-      førsteVirksomhet,
-    ]);
+    await expect
+      .poll(() => forespørsler)
+      .toEqual([
+        førsteVirksomhet,
+        andreVirksomhet,
+        VIRKSOMHET,
+        førsteVirksomhet,
+      ]);
   });
 
   test('venter på ferske data før en tidligere aktiv virksomhet velges på nytt', async ({
@@ -416,73 +419,196 @@ test.describe('Automatisk virksomhetsvalg', () => {
     );
     const lasting = gotoApp(page);
     await forespørsel;
-    await expect(page.getByRole('img', { name: 'Venter…' })).toBeVisible();
-    await expect(
-      page.getByText('Ingen aktive rekrutteringsprosesser'),
-    ).toHaveCount(0);
-    expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
-    svar.resolve([]);
-    await lasting;
-    await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
-  });
-
-  test('et eksplisitt valg under lasting overstyres ikke av et sent svar', async ({
-    page,
-  }) => {
-    const svar = Promise.withResolvers<KandidatlisterDTO>();
-    const ferdig = Promise.withResolvers<void>();
-    await page.route(
-      `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
-      async (route) => {
-        await route.fulfill({ json: await svar.promise });
-        ferdig.resolve();
-      },
-    );
-    const forespørsel = page.waitForRequest(
-      `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
-    );
-    const lasting = gotoApp(page);
-    await forespørsel;
-    await page.evaluate(
-      (virksomhet) =>
-        window.history.pushState(null, '', `/?virksomhet=${virksomhet}`),
-      andreVirksomhet,
-    );
-    await expect(
-      page.getByText('Ingen aktive rekrutteringsprosesser'),
-    ).toBeVisible();
-    svar.resolve(aktiveLister);
-    await ferdig.promise;
-    await lasting;
-    await expect(page).toHaveURL(new RegExp(`virksomhet=${andreVirksomhet}$`));
-    await expect(
-      page.getByRole('button', {
-        name: /BALLSTAD OG HAMARØY.*åpne virksomhetsmeny/i,
-      }),
-    ).toBeVisible();
-  });
-
-  for (const status of [403, 500]) {
-    test(`viser ${status}-feil i stedet for å hoppe over virksomheten`, async ({
-      page,
-    }) => {
-      await page.route(
-        `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
-        (route) => route.fulfill({ status, json: { message: 'Testfeil' } }),
-      );
-      await gotoApp(page);
+    try {
       await expect(
-        page.getByText(
-          status === 403
-            ? 'Du har ikke rett tilgang i Altinn'
-            : 'Feil ved henting av data',
-          { exact: status !== 403 },
-        ),
+        page.getByRole('main').getByRole('img', { name: 'Venter…' }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('button', { name: /åpne virksomhetsmeny/i }),
       ).toBeVisible();
       await expect(
         page.getByText('Ingen aktive rekrutteringsprosesser'),
       ).toHaveCount(0);
       expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+    } finally {
+      svar.resolve([]);
+    }
+    await lasting;
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+  });
+
+  for (const tastatur of [true, false]) {
+    for (const status of [200, 403, 500]) {
+      test(`manuelt valg med ${tastatur ? 'tastatur' : 'peker/touch'} under lasting overstyres ikke av sent ${status}-svar`, async ({
+        page,
+        isMobile,
+      }) => {
+        const svar = Promise.withResolvers<KandidatlisterDTO>();
+        const ferdig = Promise.withResolvers<void>();
+        await page.route(
+          `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+          async (route) => {
+            const data = await svar.promise;
+            await route.fulfill({
+              status,
+              json: status === 200 ? data : { message: 'Testfeil' },
+            });
+            ferdig.resolve();
+          },
+        );
+        const forespørsel = page.waitForRequest(
+          `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+        );
+        const lasting = gotoApp(page);
+        await forespørsel;
+        try {
+          await page
+            .getByRole('button', { name: /åpne virksomhetsmeny/i })
+            .click();
+          const valg = page
+            .getByRole('dialog', { name: 'Virksomhetsvelger' })
+            .getByRole('button')
+            .filter({ hasText: 'BALLSTAD OG HAMARØY' });
+          if (tastatur) {
+            await valg.press('Enter');
+          } else if (isMobile) {
+            await valg.tap();
+          } else {
+            await valg.click();
+          }
+          await expect(page).toHaveURL(
+            new RegExp(`virksomhet=${andreVirksomhet}$`),
+          );
+          await expect(
+            page.getByText('Ingen aktive rekrutteringsprosesser'),
+          ).toBeVisible();
+        } finally {
+          svar.resolve(aktiveLister);
+        }
+        await ferdig.promise;
+        await lasting;
+        await expect(page).toHaveURL(
+          new RegExp(`virksomhet=${andreVirksomhet}$`),
+        );
+        await expect(
+          page.getByRole('button', {
+            name: /BALLSTAD OG HAMARØY.*åpne virksomhetsmeny/i,
+          }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole('main').getByText('Feil ved henting av data', {
+            exact: true,
+          }),
+        ).toHaveCount(0);
+      });
+    }
+
+    for (const status of [403, 500]) {
+      test(`viser ${status}-feil og lar brukeren bytte med ${tastatur ? 'tastatur' : 'peker/touch'}`, async ({
+        page,
+        isMobile,
+      }) => {
+        await page.route(
+          `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+          (route) => route.fulfill({ status, json: { message: 'Testfeil' } }),
+        );
+        await gotoApp(page);
+        const feilmelding = page
+          .getByRole('main')
+          .getByText(
+            status === 403
+              ? 'Du har ikke rett tilgang i Altinn'
+              : 'Feil ved henting av data',
+            { exact: status !== 403 },
+          );
+        await expect(feilmelding).toBeVisible();
+        await expect(
+          page.getByText('Ingen aktive rekrutteringsprosesser'),
+        ).toHaveCount(0);
+        expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+        expect(forespørsler).toEqual([]);
+        await page
+          .getByRole('button', { name: /åpne virksomhetsmeny/i })
+          .click();
+        const valg = page
+          .getByRole('dialog', { name: 'Virksomhetsvelger' })
+          .getByRole('button')
+          .filter({ hasText: 'BALLSTAD OG HAMARØY' });
+        if (tastatur) {
+          await valg.press('Enter');
+        } else if (isMobile) {
+          await valg.tap();
+        } else {
+          await valg.click();
+        }
+        await expect(page).toHaveURL(
+          new RegExp(`virksomhet=${andreVirksomhet}$`),
+        );
+        await expect(
+          page.getByText('Ingen aktive rekrutteringsprosesser'),
+        ).toBeVisible();
+        await expect(feilmelding).toHaveCount(0);
+        await expect.poll(() => forespørsler).toEqual([andreVirksomhet]);
+      });
+    }
+  }
+
+  for (const tastatur of [true, false]) {
+    test(`manuelt førstevalg med ${tastatur ? 'tastatur' : 'peker/touch'} avbryter søket`, async ({
+      page,
+      isMobile,
+    }) => {
+      const svar = Promise.withResolvers<void>();
+      const ferdig = Promise.withResolvers<void>();
+      let antall = 0;
+      await page.route(
+        `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+        async (route) => {
+          antall++;
+          if (antall === 1) {
+            await svar.promise;
+            await route.fulfill({ json: [] });
+            ferdig.resolve();
+          } else {
+            await route.fulfill({ json: [] });
+          }
+        },
+      );
+      const oppslag = page.waitForRequest(
+        `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+      );
+      const lasting = gotoApp(page);
+      await oppslag;
+      try {
+        await page
+          .getByRole('button', { name: /åpne virksomhetsmeny/i })
+          .click();
+        const valg = page
+          .getByRole('dialog', { name: 'Virksomhetsvelger' })
+          .getByRole('button')
+          .filter({ hasText: 'BALLSTAD OG EIDSLANDET' });
+        if (tastatur) {
+          await valg.press('Enter');
+        } else if (isMobile) {
+          await valg.tap();
+        } else {
+          await valg.click();
+        }
+        await expect(page).toHaveURL(
+          new RegExp(`virksomhet=${førsteVirksomhet}$`),
+        );
+      } finally {
+        svar.resolve();
+      }
+      await ferdig.promise;
+      await lasting;
+      await expect(page).toHaveURL(
+        new RegExp(`virksomhet=${førsteVirksomhet}$`),
+      );
+      await expect(
+        page.getByText('Ingen aktive rekrutteringsprosesser'),
+      ).toBeVisible();
+      expect(antall).toBe(1);
       expect(forespørsler).toEqual([]);
     });
   }
