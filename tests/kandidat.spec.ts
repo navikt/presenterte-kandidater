@@ -19,6 +19,143 @@ test.describe('Sletting av kandidat', () => {
   )!;
   const tittel = opprinneligListe.kandidatliste.tittel;
 
+  test('beholder feil og lar brukeren prøve sletting på nytt etter DELETE-feil', async ({
+    page,
+  }) => {
+    let slettinger = 0;
+    await page.route(`**/kandidatliste/${STILLING_ID}`, (route) =>
+      route.fulfill({
+        json: {
+          ...opprinneligListe,
+          kandidater:
+            slettinger < 2
+              ? opprinneligListe.kandidater
+              : opprinneligListe.kandidater.filter(
+                  ({ kandidat }) => kandidat.uuid !== KANDIDAT_ID,
+                ),
+        },
+      }),
+    );
+    await page.route(`**/kandidat/${KANDIDAT_ID}`, (route) => {
+      slettinger++;
+      return route.fulfill(
+        slettinger === 1
+          ? { status: 500, json: { message: 'Testfeil' } }
+          : { status: 204 },
+      );
+    });
+    await gotoApp(
+      page,
+      `/${STILLING_ID}/kandidat/${KANDIDAT_ID}?virksomhet=${VIRKSOMHET}`,
+    );
+    await page.getByRole('button', { name: 'Slett kandidat' }).click();
+    const slett = page.getByRole('button', { name: 'Slett', exact: true });
+    await slett.press('Enter');
+    await expect(
+      page.getByText('Det skjedde en feil ved sletting av kandidat'),
+    ).toBeVisible();
+    await expect(slett).toBeEnabled();
+    expect(slettinger).toBe(1);
+    await slett.press('Enter');
+    await expect(page).toHaveURL(
+      new RegExp(`/${STILLING_ID}\\?virksomhet=${VIRKSOMHET}#kandidatliste$`),
+    );
+    await expect(
+      page.getByRole('heading', {
+        name: `Kandidater til stilling «${tittel}»`,
+      }),
+    ).toBeFocused();
+    expect(slettinger).toBe(2);
+    await expect(page.getByRole('link', { name: 'Joare Mossby' })).toHaveCount(
+      0,
+    );
+  });
+
+  for (const tilbakeTilKandidat of [false, true]) {
+    for (const status of [200, 500]) {
+      test(`sen GET ${status} etter sletting overstyrer ikke tilbake${tilbakeTilKandidat ? ' og frem' : ''}-navigasjon`, async ({
+        page,
+      }) => {
+        const svar = Promise.withResolvers<void>();
+        const startet = Promise.withResolvers<void>();
+        let slettet = false;
+        await page.route(`**/kandidatliste/${STILLING_ID}`, async (route) => {
+          if (slettet) {
+            startet.resolve();
+            await svar.promise;
+          }
+          await route.fulfill({
+            status: slettet ? status : 200,
+            json:
+              slettet && status === 500
+                ? { message: 'Testfeil' }
+                : {
+                    ...opprinneligListe,
+                    kandidatliste: {
+                      ...opprinneligListe.kandidatliste,
+                      tittel: slettet ? `${tittel} oppdatert` : tittel,
+                    },
+                    kandidater: slettet
+                      ? opprinneligListe.kandidater.filter(
+                          ({ kandidat }) => kandidat.uuid !== KANDIDAT_ID,
+                        )
+                      : opprinneligListe.kandidater,
+                  },
+          });
+        });
+        await page.route(`**/kandidat/${KANDIDAT_ID}`, (route) => {
+          slettet = true;
+          return route.fulfill({ status: 204 });
+        });
+        await gotoApp(page, `/${STILLING_ID}?virksomhet=${VIRKSOMHET}`);
+        await page.getByRole('link', { name: 'Joare Mossby' }).click();
+        await page.getByRole('button', { name: 'Slett kandidat' }).click();
+        await page
+          .getByRole('button', { name: 'Slett', exact: true })
+          .press('Enter');
+        try {
+          await startet.promise;
+          await page.goBack();
+          await expect(page).toHaveURL(
+            new RegExp(`/${STILLING_ID}\\?virksomhet=${VIRKSOMHET}$`),
+          );
+          if (tilbakeTilKandidat) {
+            await page.goForward();
+            await expect(page).toHaveURL(
+              new RegExp(
+                `/kandidat/${KANDIDAT_ID}\\?virksomhet=${VIRKSOMHET}$`,
+              ),
+            );
+          }
+        } finally {
+          svar.resolve();
+        }
+        if (status === 500) {
+          await expect(
+            page.getByText('Feil ved henting av data', { exact: true }),
+          ).toBeVisible();
+        } else if (tilbakeTilKandidat) {
+          await expect(
+            page.getByText('Fant ikke kandidat', { exact: true }),
+          ).toBeVisible();
+        } else {
+          await expect(
+            page.getByRole('heading', {
+              name: `Kandidater til stilling «${tittel} oppdatert»`,
+            }),
+          ).toBeVisible();
+        }
+        await expect(page).toHaveURL(
+          new RegExp(
+            tilbakeTilKandidat
+              ? `/kandidat/${KANDIDAT_ID}\\?virksomhet=${VIRKSOMHET}$`
+              : `/${STILLING_ID}\\?virksomhet=${VIRKSOMHET}$`,
+          ),
+        );
+      });
+    }
+  }
+
   for (const status of [200, 500]) {
     test(`beholder slettemodalen frem til returens navigasjonscommit etter GET ${status}`, async ({
       page,

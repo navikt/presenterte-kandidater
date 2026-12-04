@@ -57,11 +57,24 @@ const Header: FunctionComponent = () => {
     : gjeldendeVisningsOrgnummer;
 
   useLayoutEffect(() => {
-    manueltMål.current = null;
+    if (
+      manueltMål.current !== null &&
+      manueltMål.current === valgtOrganisasjonsnummer &&
+      document.activeElement === document.body
+    ) {
+      // URL-synkroniseringen remounter biblioteket, men skal ikke miste triggerfokus.
+      velger.current
+        ?.querySelector<HTMLButtonElement>('button[aria-haspopup="true"]')
+        ?.focus();
+    }
     settVirksomhetsvelgerHarFokus(
       velger.current?.contains(document.activeElement) ?? false,
     );
-  }, [valgtOrganisasjonsnummer, settVirksomhetsvelgerHarFokus]);
+  }, [valgtOrganisasjonsnummer, fokusertValg, settVirksomhetsvelgerHarFokus]);
+
+  useLayoutEffect(() => {
+    manueltMål.current = null;
+  }, [valgtOrganisasjonsnummer]);
 
   const velgManuelt = useCallback(
     (orgnr: string) => {

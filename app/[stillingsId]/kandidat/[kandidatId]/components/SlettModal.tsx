@@ -8,7 +8,7 @@ import { kandidatlisterEndepunkt } from '@/app/api/presenterte-kandidater-api/ka
 import { BodyLong, BodyShort, Button, Modal } from '@navikt/ds-react';
 import { logger } from '@navikt/next-logger';
 import { useRouter } from 'next/navigation';
-import { useActionState, useRef, useState } from 'react';
+import { useActionState, useEffect, useRef, useState } from 'react';
 import { useSWRConfig } from 'swr';
 
 type Props = {
@@ -16,6 +16,7 @@ type Props = {
   cv: KandidatCvDTO | null;
   stillingsId: string;
   påSlettet: () => void;
+  påReturAvbrutt: () => void;
 };
 
 export default function Slettemodal({
@@ -23,6 +24,7 @@ export default function Slettemodal({
   kandidatId,
   stillingsId,
   påSlettet,
+  påReturAvbrutt,
 }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const router = useRouter();
@@ -35,8 +37,25 @@ export default function Slettemodal({
   const [, slettKandidat, sletter] = useActionState(handleSubmit, undefined);
   const [returnerer, settReturnerer] = useState(false);
   const venter = sletter || returnerer;
+  const returVakt = useRef({ versjon: 0 });
+
+  useEffect(() => {
+    const vakt = returVakt.current;
+    const avbrytRetur = () => {
+      vakt.versjon++;
+      settReturnerer(false);
+      påReturAvbrutt();
+    };
+    // En pågående React-action kan forsinke avmontering etter tilbake/frem.
+    window.addEventListener('popstate', avbrytRetur);
+    return () => {
+      vakt.versjon++;
+      window.removeEventListener('popstate', avbrytRetur);
+    };
+  }, [påReturAvbrutt]);
 
   async function handleSubmit() {
+    const versjon = returVakt.current.versjon;
     try {
       await slettAction.trigger();
     } catch (error) {
@@ -44,8 +63,10 @@ export default function Slettemodal({
       return;
     }
 
-    settReturnerer(true);
-    påSlettet();
+    if (versjon === returVakt.current.versjon) {
+      settReturnerer(true);
+      påSlettet();
+    }
 
     if (valgtOrganisasjonsnummer) {
       await oppdaterCache(
@@ -54,6 +75,9 @@ export default function Slettemodal({
       );
     }
     await mutate();
+    if (versjon !== returVakt.current.versjon) {
+      return;
+    }
     const query = new URLSearchParams();
     if (valgtOrganisasjonsnummer) {
       query.set('virksomhet', valgtOrganisasjonsnummer);

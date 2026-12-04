@@ -437,6 +437,126 @@ test.describe('Automatisk virksomhetsvalg', () => {
     });
   }
 
+  for (const [eksplisitt, mål] of [
+    [false, førsteVirksomhet],
+    [false, andreVirksomhet],
+    [true, andreVirksomhet],
+  ] as const) {
+    test(`bevarer triggerfokus gjennom manuelt tastaturvalg fra ${eksplisitt ? 'eksplisitt' : 'manglende'} virksomhet til ${mål}`, async ({
+      page,
+    }) => {
+      const navigasjon = Promise.withResolvers<void>();
+      const startet = Promise.withResolvers<void>();
+      const automatiskSvar = Promise.withResolvers<void>();
+      if (!eksplisitt) {
+        await page.route(
+          `**/kandidatlister?virksomhetsnummer=${førsteVirksomhet}`,
+          async (route) => {
+            await automatiskSvar.promise;
+            await route.fulfill({ json: [] });
+          },
+        );
+      }
+      await page.route(`**/?virksomhet=${mål}*`, async (route) => {
+        const response = await route.fetch();
+        startet.resolve();
+        await navigasjon.promise;
+        await route.fulfill({ response });
+      });
+      await gotoApp(
+        page,
+        eksplisitt ? `/?virksomhet=${førsteVirksomhet}` : '/',
+      );
+      const knapp = page.getByRole('button', { name: /åpne virksomhetsmeny/i });
+      await knapp.focus();
+      await page.keyboard.press('Enter');
+      const valg = page
+        .getByRole('dialog', { name: 'Virksomhetsvelger' })
+        .getByRole('button')
+        .filter({
+          hasText:
+            mål === førsteVirksomhet
+              ? 'BALLSTAD OG EIDSLANDET'
+              : 'BALLSTAD OG HAMARØY',
+        });
+      await expect(
+        page
+          .getByRole('dialog', { name: 'Virksomhetsvelger' })
+          .getByRole('button', { pressed: true }),
+      ).toBeFocused();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Shift+Tab');
+      for (
+        let i = 0;
+        i < 5 &&
+        !(await valg.evaluate((element) => element === document.activeElement));
+        i++
+      ) {
+        await page.keyboard.press('ArrowDown');
+      }
+      await expect(valg).toBeFocused();
+      await page.keyboard.press('Enter');
+      try {
+        await startet.promise;
+        await expect(knapp).toBeFocused();
+        navigasjon.resolve();
+        await expect(page).toHaveURL(new RegExp(`virksomhet=${mål}$`));
+        await expect(knapp).toBeFocused();
+        await page.keyboard.press('Enter');
+        await expect(
+          page.getByRole('dialog', { name: 'Virksomhetsvelger' }),
+        ).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(knapp).toBeFocused();
+      } finally {
+        navigasjon.resolve();
+        automatiskSvar.resolve();
+      }
+    });
+  }
+
+  test('valg av committet virksomhet fra frosset popup lager ikke ny historikkpost', async ({
+    page,
+  }) => {
+    const navigasjon = Promise.withResolvers<void>();
+    const startet = Promise.withResolvers<void>();
+    await page.route(`**/?virksomhet=${VIRKSOMHET}*`, async (route) => {
+      const response = await route.fetch();
+      startet.resolve();
+      await navigasjon.promise;
+      await route.fulfill({ response });
+    });
+    await gotoApp(page, `/?virksomhet=${førsteVirksomhet}`);
+    await gotoApp(page);
+    await startet.promise;
+    const knapp = page.getByRole('button', { name: /åpne virksomhetsmeny/i });
+    await knapp.focus();
+    await page.keyboard.press('Enter');
+    navigasjon.resolve();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+    const historikklengde = await page.evaluate(() => window.history.length);
+    await page
+      .getByRole('dialog', { name: 'Virksomhetsvelger' })
+      .getByRole('button')
+      .filter({ hasText: 'BALLSTAD OG SÆTERVIK' })
+      .press('Enter');
+    await expect(
+      page.getByRole('dialog', { name: 'Virksomhetsvelger' }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole('button', {
+        name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
+      }),
+    ).toBeVisible();
+    await expect(knapp).toBeFocused();
+    await ventPåEffekter(page);
+    expect(await page.evaluate(() => window.history.length)).toBe(
+      historikklengde,
+    );
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${førsteVirksomhet}$`));
+  });
+
   test('bevarer manuelt valg og synkroniserer velgeren ved tilbake-navigasjon', async ({
     page,
   }) => {

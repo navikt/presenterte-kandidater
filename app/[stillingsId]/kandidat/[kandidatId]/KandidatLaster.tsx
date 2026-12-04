@@ -20,6 +20,7 @@ const KandidatLaster: React.FC<pageProps> = ({ stillingsId, kandidatId }) => {
     kandidat: KandidatMedCvDTO;
     kandidatliste: KandidatlisteDTO;
   } | null>(null);
+  const avbrytRetur = React.useCallback(() => settSlettetVisning(null), []);
   const kandidat = hook.data?.kandidater.find(
     ({ kandidat }) => kandidat.uuid === kandidatId,
   );
@@ -37,6 +38,7 @@ const KandidatLaster: React.FC<pageProps> = ({ stillingsId, kandidatId }) => {
         kandidat={visning.kandidat}
         kandidatliste={visning.kandidatliste}
         påSlettet={() => settSlettetVisning(visning)}
+        påReturAvbrutt={avbrytRetur}
       />
     );
   }

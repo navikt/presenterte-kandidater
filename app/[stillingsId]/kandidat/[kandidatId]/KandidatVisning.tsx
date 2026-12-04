@@ -18,10 +18,12 @@ export default function Kandidatvisning({
   kandidat,
   kandidatliste,
   påSlettet,
+  påReturAvbrutt,
 }: {
   kandidat: KandidatMedCvDTO;
   kandidatliste: KandidatlisteDTO;
   påSlettet: () => void;
+  påReturAvbrutt: () => void;
 }) {
   const { valgtOrganisasjonsnummer } = useApplikasjonContext();
 
@@ -57,6 +59,7 @@ export default function Kandidatvisning({
         cv={kandidat.cv}
         stillingsId={kandidatliste.stillingId}
         påSlettet={påSlettet}
+        påReturAvbrutt={påReturAvbrutt}
       />
     </div>
   );
