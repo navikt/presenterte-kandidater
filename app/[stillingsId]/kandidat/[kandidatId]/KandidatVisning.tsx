@@ -17,9 +17,11 @@ import { ReadMore } from '@navikt/ds-react';
 export default function Kandidatvisning({
   kandidat,
   kandidatliste,
+  påSlettet,
 }: {
   kandidat: KandidatMedCvDTO;
   kandidatliste: KandidatlisteDTO;
+  påSlettet: () => void;
 }) {
   const { valgtOrganisasjonsnummer } = useApplikasjonContext();
 
@@ -54,6 +56,7 @@ export default function Kandidatvisning({
         kandidatId={kandidat.kandidat.uuid}
         cv={kandidat.cv}
         stillingsId={kandidatliste.stillingId}
+        påSlettet={påSlettet}
       />
     </div>
   );

@@ -1,18 +1,26 @@
 'use client';
 
 import { useHentSamtykke } from './api/presenterte-kandidater-api/hentsamtykke/useHentSamtykke';
+import { useUseKandidatliste } from './api/presenterte-kandidater-api/kandidatliste/[stillingsId]/useKandidatliste';
 import { useUseKandidatlister } from './api/presenterte-kandidater-api/kandidatlister/useKandidatlister';
 import {
   OrganisasjonerDTO,
   useUseOrganisasjoner,
 } from './api/presenterte-kandidater-api/organisasjoner/useOrganisasjoner';
+import Feilmelding from './components/Feilmelding';
 import SWRLaster from './components/SWRLaster';
 import Samtykke from './samtykke/page';
 import { getBasePath } from './util/miljø';
 import { Loader } from '@navikt/ds-react';
 import { configureLogger } from '@navikt/next-logger';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from 'next/navigation';
 import * as React from 'react';
+import { SWRResponse } from 'swr';
 
 configureLogger({ basePath: getBasePath() });
 
@@ -21,6 +29,7 @@ interface IApplikasjonsContext {
   valgtOrganisasjonsnummer: string | null;
   settValgtOrganisasjonsnummer: (orgnr: string) => void;
   registrerManueltVirksomhetsvalg: () => void;
+  settVirksomhetsvelgerHarFokus: (harFokus: boolean) => void;
   velgStandardOrganisasjon: (orgnr: string) => void;
 }
 export const ApplikasjonsContext = React.createContext<
@@ -29,6 +38,35 @@ export const ApplikasjonsContext = React.createContext<
 
 export interface ApplikasjonsContextProps {
   children?: React.ReactNode | undefined;
+}
+
+function useFersktOppslag<T>(hook: SWRResponse<T, Error>, nøkkel: string) {
+  const { mutate } = hook;
+  const oppslag = React.useRef<{
+    nøkkel: string;
+    ferdig: ReturnType<typeof mutate>;
+  } | null>(null);
+  const [avklartNøkkel, settAvklartNøkkel] = React.useState<string | null>(
+    null,
+  );
+
+  React.useEffect(() => {
+    let aktiv = true;
+    // Cache kan være tilgjengelig før SWRs mount-revalidering starter.
+    if (oppslag.current?.nøkkel !== nøkkel) {
+      oppslag.current = { nøkkel, ferdig: mutate() };
+    }
+    void oppslag.current.ferdig.then(() => {
+      if (aktiv) {
+        settAvklartNøkkel(nøkkel);
+      }
+    });
+    return () => {
+      aktiv = false;
+    };
+  }, [mutate, nøkkel]);
+
+  return avklartNøkkel === nøkkel;
 }
 
 function StandardOrganisasjon({
@@ -42,35 +80,11 @@ function StandardOrganisasjon({
 }) {
   const orgnr = organisasjoner[indeks].OrganizationNumber;
   const hook = useUseKandidatlister(orgnr, false);
-  const { mutate } = hook;
-  const oppslag = React.useRef<{
-    orgnr: string;
-    ferdig: ReturnType<typeof mutate>;
-  } | null>(null);
-  const [avklartOrgnummer, settAvklartOrgnummer] = React.useState<
-    string | null
-  >(null);
-  const harHentet = avklartOrgnummer === orgnr;
+  const harHentet = useFersktOppslag(hook, orgnr);
   const harAktivProsess = hook.data?.some(
     ({ kandidatliste }) => kandidatliste.status === 'ÅPEN',
   );
   const erSiste = indeks === organisasjoner.length - 1;
-
-  React.useEffect(() => {
-    let aktiv = true;
-    // Cache kan være tilgjengelig før SWRs mount-revalidering starter.
-    if (oppslag.current?.orgnr !== orgnr) {
-      oppslag.current = { orgnr, ferdig: mutate() };
-    }
-    void oppslag.current.ferdig.then(() => {
-      if (aktiv) {
-        settAvklartOrgnummer(orgnr);
-      }
-    });
-    return () => {
-      aktiv = false;
-    };
-  }, [mutate, orgnr]);
 
   React.useEffect(() => {
     if (!harHentet || hook.isValidating || !hook.data || hook.error) {
@@ -114,6 +128,54 @@ function StandardOrganisasjon({
   );
 }
 
+function StillingensOrganisasjon({
+  stillingsId,
+  organisasjoner,
+  velg,
+}: {
+  stillingsId: string;
+  organisasjoner: OrganisasjonerDTO;
+  velg: (orgnr: string) => void;
+}) {
+  const hook = useUseKandidatliste(stillingsId, false);
+  const harHentet = useFersktOppslag(hook, stillingsId);
+  const orgnr = hook.data?.kandidatliste?.virksomhetsnummer;
+  const harVirksomhet = organisasjoner.some(
+    ({ OrganizationNumber }) => OrganizationNumber === orgnr,
+  );
+
+  React.useEffect(() => {
+    if (
+      harHentet &&
+      !hook.isValidating &&
+      !hook.error &&
+      harVirksomhet &&
+      orgnr
+    ) {
+      velg(orgnr);
+    }
+  }, [harHentet, hook.isValidating, hook.error, harVirksomhet, orgnr, velg]);
+
+  if (!harHentet) {
+    return <Loader />;
+  }
+
+  return (
+    <SWRLaster hook={hook}>
+      {() =>
+        harVirksomhet ? (
+          <Loader />
+        ) : (
+          <Feilmelding
+            tittel='Virksomheten er ikke tilgjengelig'
+            beskrivelse='Stillingen tilhører en virksomhet som ikke finnes blant virksomhetene du har tilgang til.'
+          />
+        )
+      }
+    </SWRLaster>
+  );
+}
+
 export const ApplikasjonsContextProvider: React.FC<
   ApplikasjonsContextProps
 > = ({ children }) => {
@@ -126,6 +188,17 @@ export const ApplikasjonsContextProvider: React.FC<
   const router = useRouter();
   const orgnummer = searchParams.get('virksomhet');
   const manueltVirksomhetsvalg = React.useRef(false);
+  // Ref stopper gamle effekter synkront; state prøver autovalget på nytt ved blur.
+  const velgerHarFokus = React.useRef(false);
+  const [virksomhetsvelgerHarFokus, settHarFokus] = React.useState(false);
+
+  const settVirksomhetsvelgerHarFokus = React.useCallback(
+    (harFokus: boolean) => {
+      velgerHarFokus.current = harFokus;
+      settHarFokus(harFokus);
+    },
+    [],
+  );
 
   React.useLayoutEffect(() => {
     // Sperren gjelder frem til navigasjonen committes, ikke senere auto-søk.
@@ -145,20 +218,24 @@ export const ApplikasjonsContextProvider: React.FC<
       const query = new URLSearchParams(searchParams);
       query.set('virksomhet', nyttOrgnummer);
       if (erstattHistorikk) {
-        router.replace(`?${query}`);
+        router.replace(`?${query}${window.location.hash}`);
       } else {
-        router.push(`?${query}`);
+        router.push(`?${query}${window.location.hash}`);
       }
     },
     [orgnummer, router, searchParams],
   );
   const velgStandardOrganisasjon = React.useCallback(
     (orgnr: string) => {
-      if (!manueltVirksomhetsvalg.current) {
+      if (
+        !manueltVirksomhetsvalg.current &&
+        !virksomhetsvelgerHarFokus &&
+        !velgerHarFokus.current
+      ) {
         oppdaterOrgnummer(orgnr, true);
       }
     },
-    [oppdaterOrgnummer],
+    [oppdaterOrgnummer, virksomhetsvelgerHarFokus],
   );
 
   const contextVerdi = React.useMemo(
@@ -167,6 +244,7 @@ export const ApplikasjonsContextProvider: React.FC<
       valgtOrganisasjonsnummer: orgnummer,
       settValgtOrganisasjonsnummer: oppdaterOrgnummer,
       registrerManueltVirksomhetsvalg,
+      settVirksomhetsvelgerHarFokus,
       velgStandardOrganisasjon,
     }),
     [
@@ -174,6 +252,7 @@ export const ApplikasjonsContextProvider: React.FC<
       orgnummer,
       oppdaterOrgnummer,
       registrerManueltVirksomhetsvalg,
+      settVirksomhetsvelgerHarFokus,
       velgStandardOrganisasjon,
     ],
   );
@@ -212,6 +291,7 @@ export const useApplikasjonContext = () => {
 };
 
 export function ApplikasjonsInnhold({ children }: ApplikasjonsContextProps) {
+  const { stillingsId } = useParams<{ stillingsId?: string }>();
   const { organisasjoner, valgtOrganisasjonsnummer, velgStandardOrganisasjon } =
     useApplikasjonContext();
   const underenheter = React.useMemo(
@@ -221,6 +301,17 @@ export function ApplikasjonsInnhold({ children }: ApplikasjonsContextProps) {
       ) ?? [],
     [organisasjoner],
   );
+
+  if (!valgtOrganisasjonsnummer && stillingsId) {
+    return (
+      <StillingensOrganisasjon
+        key={stillingsId}
+        stillingsId={stillingsId}
+        organisasjoner={organisasjoner ?? []}
+        velg={velgStandardOrganisasjon}
+      />
+    );
+  }
 
   return !valgtOrganisasjonsnummer && underenheter.length > 0 ? (
     <StandardOrganisasjon

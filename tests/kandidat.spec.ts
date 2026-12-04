@@ -19,6 +19,118 @@ test.describe('Sletting av kandidat', () => {
   )!;
   const tittel = opprinneligListe.kandidatliste.tittel;
 
+  for (const status of [200, 500]) {
+    test(`beholder slettemodalen frem til returens navigasjonscommit etter GET ${status}`, async ({
+      page,
+    }) => {
+      let slettet = false;
+      const retur = Promise.withResolvers<void>();
+      const returStartet = Promise.withResolvers<void>();
+      await page.route(`**/${STILLING_ID}?*`, async (route) => {
+        if (route.request().headers().rsc !== '1') {
+          await route.continue();
+        } else if (!slettet) {
+          await route.abort();
+        } else {
+          const response = await route.fetch();
+          returStartet.resolve();
+          await retur.promise;
+          await route.fulfill({ response });
+        }
+      });
+      await page.route(`**/kandidatliste/${STILLING_ID}`, (route) =>
+        route.fulfill({
+          status: slettet ? status : 200,
+          json:
+            slettet && status === 500
+              ? { message: 'Testfeil' }
+              : {
+                  ...opprinneligListe,
+                  kandidater: slettet
+                    ? opprinneligListe.kandidater.filter(
+                        ({ kandidat }) => kandidat.uuid !== KANDIDAT_ID,
+                      )
+                    : opprinneligListe.kandidater,
+                },
+        }),
+      );
+      await page.route(`**/kandidat/${KANDIDAT_ID}`, (route) => {
+        slettet = true;
+        return route.fulfill({ status: 204 });
+      });
+      await gotoApp(
+        page,
+        `/${STILLING_ID}/kandidat/${KANDIDAT_ID}?virksomhet=${VIRKSOMHET}`,
+      );
+      await page.getByRole('button', { name: 'Slett kandidat' }).click();
+      const modal = page.getByRole('dialog');
+      const opprinneligModal = await modal.evaluateHandle((element) => element);
+      await page
+        .getByRole('button', { name: 'Slett', exact: true })
+        .press('Enter');
+      try {
+        await returStartet.promise;
+        await expect(
+          page.getByText('Fant ikke kandidat', { exact: true }),
+        ).toHaveCount(0);
+        await expect(modal).toBeVisible();
+        expect(
+          await opprinneligModal.evaluate((element) => element.isConnected),
+        ).toBe(true);
+        await expect(
+          modal.getByRole('button', { name: 'Venter…' }),
+        ).toBeDisabled();
+        await expect(
+          page.getByText(
+            'Kandidaten er slettet. Går tilbake til kandidatlisten.',
+          ),
+        ).toBeVisible();
+        await expect(
+          page.getByText('Feil ved henting av data', { exact: true }),
+        ).toHaveCount(0);
+        await expect(
+          modal.getByRole('button', { name: 'Avbryt', exact: true }),
+        ).toBeDisabled();
+        await page.keyboard.press('Escape');
+        await expect(modal).toBeVisible();
+      } finally {
+        retur.resolve();
+      }
+      await expect(page).toHaveURL(
+        new RegExp(`/${STILLING_ID}\\?virksomhet=${VIRKSOMHET}#kandidatliste$`),
+      );
+      if (status === 500) {
+        await expect(
+          page.getByText('Feil ved henting av data', { exact: true }),
+        ).toBeVisible();
+      } else {
+        await expect(
+          page.getByRole('heading', {
+            name: `Kandidater til stilling «${tittel}»`,
+          }),
+        ).toBeFocused();
+        await expect(
+          page.getByRole('link', { name: 'Joare Mossby' }),
+        ).toHaveCount(0);
+      }
+    });
+  }
+
+  test('viser reelt manglende kandidat uten bekreftet sletting', async ({
+    page,
+  }) => {
+    await page.route(`**/kandidatliste/${STILLING_ID}`, (route) =>
+      route.fulfill({ json: { ...opprinneligListe, kandidater: [] } }),
+    );
+    await gotoApp(
+      page,
+      `/${STILLING_ID}/kandidat/${KANDIDAT_ID}?virksomhet=${VIRKSOMHET}`,
+    );
+    await expect(
+      page.getByText('Fant ikke kandidat', { exact: true }),
+    ).toBeVisible();
+  });
+
   for (const antall of [2, 1]) {
     test(`returnerer til samme stilling med fokus etter sletting av ${antall === 1 ? 'siste kandidat' : 'en av flere kandidater'}`, async ({
       page,

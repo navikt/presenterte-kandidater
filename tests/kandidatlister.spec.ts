@@ -39,6 +39,11 @@ test.describe('Automatisk virksomhetsvalg', () => {
   const andreVirksomhet = '811076732';
   const organisasjoner = mockedeOrganisasjoner.slice(0, 4);
   const aktiveLister = mockedeKandidatlistesammendrag(VIRKSOMHET);
+  const stillingId = '720696c9-0077-464f-b0dc-c12b95db32d4';
+  const kandidatId = '23d45ba2-ce9e-446e-9137-5ebb44bf6490';
+  const stillingsliste = mockedeKandidatlister.find(
+    ({ kandidatliste }) => kandidatliste.stillingId === stillingId,
+  )!;
   let forespørsler: string[];
 
   test.beforeEach(async ({ page }) => {
@@ -119,6 +124,318 @@ test.describe('Automatisk virksomhetsvalg', () => {
     await expect(page).toHaveURL(new RegExp(`virksomhet=${førsteVirksomhet}$`));
     await expect.poll(() => forespørsler).toEqual([førsteVirksomhet]);
   });
+
+  for (const kandidatvisning of [false, true]) {
+    const sti = kandidatvisning
+      ? `/${stillingId}/kandidat/${kandidatId}`
+      : `/${stillingId}`;
+
+    test(`dyplenke til ${kandidatvisning ? 'kandidat' : 'stilling'} bruker stillingens virksomhet uten å søke i oversikten`, async ({
+      page,
+    }) => {
+      const svar = Promise.withResolvers<void>();
+      let oppslag = 0;
+      await page.route(`**/kandidatliste/${stillingId}`, async (route) => {
+        oppslag++;
+        await svar.promise;
+        await route.fulfill({ json: stillingsliste });
+      });
+      const forespørsel = page.waitForRequest(`**/kandidatliste/${stillingId}`);
+      await gotoApp(page, `${sti}?behold=ja#kandidatliste`);
+      try {
+        await forespørsel;
+        await expect(
+          page.getByRole('main').getByRole('img', { name: 'Venter…' }),
+        ).toBeVisible();
+        expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+        expect(forespørsler).toEqual([]);
+      } finally {
+        svar.resolve();
+      }
+      await expect(page).toHaveURL(
+        new RegExp(`virksomhet=${VIRKSOMHET}#kandidatliste$`),
+      );
+      const url = new URL(page.url());
+      expect(url.pathname).toBe(sti);
+      expect(url.searchParams.get('behold')).toBe('ja');
+      await expect(
+        page.getByRole('button', {
+          name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('heading', {
+          name: kandidatvisning
+            ? 'CV-en til Joare Mossby'
+            : `Kandidater til stilling «${stillingsliste.kandidatliste.tittel}»`,
+        }),
+      ).toBeVisible();
+      expect(oppslag).toBe(1);
+      expect(forespørsler).toEqual([]);
+    });
+
+    test(`eksplisitt virksomhet beholdes på dyplenke til ${kandidatvisning ? 'kandidat' : 'stilling'}`, async ({
+      page,
+    }) => {
+      await gotoApp(page, `${sti}?virksomhet=${førsteVirksomhet}`);
+      await expect(
+        page.getByRole('heading', {
+          name: kandidatvisning
+            ? 'CV-en til Joare Mossby'
+            : `Kandidater til stilling «${stillingsliste.kandidatliste.tittel}»`,
+        }),
+      ).toBeVisible();
+      await expect(page).toHaveURL(
+        new RegExp(`virksomhet=${førsteVirksomhet}$`),
+      );
+      expect(forespørsler).toEqual([]);
+    });
+
+    for (const resultat of [403, 500, 'mangler virksomhet'] as const) {
+      test(`dyplenke til ${kandidatvisning ? 'kandidat' : 'stilling'} viser ${resultat} uten virksomhetsfallback`, async ({
+        page,
+      }) => {
+        await page.route(`**/kandidatliste/${stillingId}`, (route) =>
+          route.fulfill({
+            status: typeof resultat === 'number' ? resultat : 200,
+            json:
+              typeof resultat === 'number'
+                ? { message: 'Testfeil' }
+                : {
+                    ...stillingsliste,
+                    kandidatliste: {
+                      ...stillingsliste.kandidatliste,
+                      virksomhetsnummer: '999999999',
+                    },
+                  },
+          }),
+        );
+        await gotoApp(page, sti);
+        await expect(
+          page.getByText(
+            resultat === 403
+              ? 'Du har ikke rett tilgang i Altinn'
+              : resultat === 500
+                ? 'Feil ved henting av data'
+                : 'Virksomheten er ikke tilgjengelig',
+            { exact: resultat !== 403 },
+          ),
+        ).toBeVisible();
+        expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+        expect(forespørsler).toEqual([]);
+      });
+    }
+  }
+
+  for (const status of [200, 403]) {
+    test(`dyplenke avventer fersk stillingsvirksomhet med cache før ${status}`, async ({
+      page,
+    }) => {
+      const svar = Promise.withResolvers<void>();
+      let harCache = false;
+      await page.route(`**/kandidatliste/${stillingId}`, async (route) => {
+        if (harCache) {
+          await svar.promise;
+        }
+        await route.fulfill({
+          status: harCache ? status : 200,
+          json:
+            harCache && status === 403
+              ? { message: 'Testfeil' }
+              : {
+                  ...stillingsliste,
+                  kandidatliste: {
+                    ...stillingsliste.kandidatliste,
+                    virksomhetsnummer: harCache ? andreVirksomhet : VIRKSOMHET,
+                  },
+                },
+        });
+      });
+      await gotoApp(page, `/${stillingId}?virksomhet=${VIRKSOMHET}`);
+      const overskrift = page.getByRole('heading', {
+        name: `Kandidater til stilling «${stillingsliste.kandidatliste.tittel}»`,
+      });
+      await expect(overskrift).toBeVisible();
+      harCache = true;
+      const oppslag = page.waitForRequest(`**/kandidatliste/${stillingId}`);
+      await page.evaluate(() =>
+        window.history.pushState(null, '', window.location.pathname),
+      );
+      try {
+        await oppslag;
+        await expect(overskrift).toHaveCount(0);
+        expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+        expect(forespørsler).toEqual([]);
+      } finally {
+        svar.resolve();
+      }
+      if (status === 403) {
+        await expect(
+          page.getByText('Du har ikke rett tilgang i Altinn'),
+        ).toBeVisible();
+        expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+      } else {
+        await expect(page).toHaveURL(
+          new RegExp(`virksomhet=${andreVirksomhet}$`),
+        );
+        await expect(overskrift).toBeVisible();
+        await expect(
+          page.getByRole('button', {
+            name: /BALLSTAD OG HAMARØY.*åpne virksomhetsmeny/i,
+          }),
+        ).toBeVisible();
+      }
+      expect(forespørsler).toEqual([]);
+    });
+  }
+
+  test('bevarer ukjent virksomhet i URL uten init-navigasjon eller tilbakeknappsløkke', async ({
+    page,
+  }) => {
+    const ukjent = '999999999';
+    await page.route(`**/kandidatlister?virksomhetsnummer=${ukjent}`, (route) =>
+      route.fulfill({ status: 403, json: { message: 'Testfeil' } }),
+    );
+    await gotoApp(page, `/?virksomhet=${andreVirksomhet}`);
+    await expect(
+      page.getByText('Ingen aktive rekrutteringsprosesser'),
+    ).toBeVisible();
+    await page.evaluate(
+      (orgnr) => window.history.pushState(null, '', `/?virksomhet=${orgnr}`),
+      ukjent,
+    );
+    await expect(
+      page.getByText('Du har ikke rett tilgang i Altinn'),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${ukjent}$`));
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${andreVirksomhet}$`));
+    await page.goForward();
+    await expect(
+      page.getByText('Du har ikke rett tilgang i Altinn'),
+    ).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`virksomhet=${ukjent}$`));
+  });
+
+  for (const popup of [false, true]) {
+    test(`autovalg venter mens ${popup ? 'popup og søkefelt' : 'menyknappen'} har fokus`, async ({
+      page,
+    }) => {
+      const svar = Promise.withResolvers<void>();
+      await page.route(
+        `**/kandidatlister?virksomhetsnummer=${VIRKSOMHET}`,
+        async (route) => {
+          forespørsler.push(VIRKSOMHET);
+          await svar.promise;
+          await route.fulfill({ json: aktiveLister });
+        },
+      );
+      const oppslag = page.waitForRequest(
+        `**/kandidatlister?virksomhetsnummer=${VIRKSOMHET}`,
+      );
+      await gotoApp(page);
+      await oppslag;
+      const knapp = page.getByRole('button', { name: /åpne virksomhetsmeny/i });
+      await knapp.focus();
+      if (popup) {
+        await knapp.press('Enter');
+        await page
+          .getByRole('searchbox', { name: 'Søk på virksomhet' })
+          .fill('HAMAR');
+      }
+      const fokusert = popup
+        ? page.getByRole('searchbox', { name: 'Søk på virksomhet' })
+        : knapp;
+      const opprinneligElement = await fokusert.evaluateHandle(
+        (element) => element,
+      );
+      const ferdig = page.waitForResponse(
+        `**/kandidatlister?virksomhetsnummer=${VIRKSOMHET}`,
+      );
+      try {
+        svar.resolve();
+        await (await ferdig).finished();
+        await ventPåEffekter(page);
+        await expect(fokusert).toBeFocused();
+        expect(
+          await opprinneligElement.evaluate((element) => element.isConnected),
+        ).toBe(true);
+        expect(new URL(page.url()).searchParams.has('virksomhet')).toBe(false);
+        if (popup) {
+          await expect(fokusert).toHaveValue('HAMAR');
+          await expect(
+            page.getByRole('dialog', { name: 'Virksomhetsvelger' }),
+          ).toBeVisible();
+          await page.keyboard.press('Escape');
+          await expect(knapp).toBeFocused();
+        }
+        await page.keyboard.press('Tab');
+      } finally {
+        svar.resolve();
+      }
+      await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+      await expect(
+        page.getByRole('button', {
+          name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('link', { name: aktiveLister[0].kandidatliste.tittel }),
+      ).toBeVisible();
+    });
+  }
+
+  for (const manueltValg of [false, true]) {
+    test(`bevarer åpen popup ved allerede startet autovalgnavigasjon${manueltValg ? ' og lar brukeren velge vist virksomhet' : ''}`, async ({
+      page,
+    }) => {
+      const navigasjon = Promise.withResolvers<void>();
+      const startet = Promise.withResolvers<void>();
+      await page.route(`**/?virksomhet=${VIRKSOMHET}*`, async (route) => {
+        const response = await route.fetch();
+        startet.resolve();
+        await navigasjon.promise;
+        await route.fulfill({ response });
+      });
+      await gotoApp(page);
+      await startet.promise;
+      const knapp = page.getByRole('button', { name: /åpne virksomhetsmeny/i });
+      await knapp.focus();
+      await knapp.press('Enter');
+      const søk = page.getByRole('searchbox', { name: 'Søk på virksomhet' });
+      await søk.fill('BALLSTAD');
+      const opprinneligSøk = await søk.evaluateHandle((element) => element);
+      navigasjon.resolve();
+      await expect(page).toHaveURL(new RegExp(`virksomhet=${VIRKSOMHET}$`));
+      await expect(søk).toBeFocused();
+      await expect(søk).toHaveValue('BALLSTAD');
+      expect(
+        await opprinneligSøk.evaluate((element) => element.isConnected),
+      ).toBe(true);
+      if (manueltValg) {
+        await page
+          .getByRole('dialog', { name: 'Virksomhetsvelger' })
+          .getByRole('button')
+          .filter({ hasText: 'BALLSTAD OG EIDSLANDET' })
+          .press('Enter');
+        await expect(page).toHaveURL(
+          new RegExp(`virksomhet=${førsteVirksomhet}$`),
+        );
+        await expect(
+          page.getByText('Ingen aktive rekrutteringsprosesser'),
+        ).toBeVisible();
+      } else {
+        await page.keyboard.press('Escape');
+        await expect(knapp).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(
+          page.getByRole('button', {
+            name: /BALLSTAD OG SÆTERVIK.*åpne virksomhetsmeny/i,
+          }),
+        ).toBeVisible();
+      }
+    });
+  }
 
   test('bevarer manuelt valg og synkroniserer velgeren ved tilbake-navigasjon', async ({
     page,
@@ -501,6 +818,7 @@ test.describe('Automatisk virksomhetsvalg', () => {
         expect(
           await opprinneligVelger.evaluate((element) => element.isConnected),
         ).toBe(true);
+        await page.keyboard.press('Tab');
       } finally {
         svar.resolve();
       }
@@ -628,6 +946,7 @@ test.describe('Automatisk virksomhetsvalg', () => {
         ).toBeVisible();
 
         // Et senere besøk uten eksplisitt valg skal starte et nytt, ferskt søk.
+        await page.keyboard.press('Tab');
         await page.evaluate(() => window.history.pushState(null, '', '/'));
         const automatiskValg =
           resultat === 'aktiv' ? VIRKSOMHET : førsteVirksomhet;

@@ -10,9 +10,15 @@ import {
 } from './kandidatliste.typer';
 import useSWRImmutable from 'swr/immutable';
 
-export const useUseKandidatliste = (stillingId: string) =>
+export const useUseKandidatliste = (
+  stillingId: string,
+  revaliderVedMount?: boolean,
+) =>
   useSWRImmutable(
     stillingId ? kandidatlisteEndepunkt(stillingId) : null,
     getAPIwithSchema(KandidatlisteForStillingSchema),
-    { shouldRetryOnError: skalPrøvePåNytt },
+    {
+      shouldRetryOnError: skalPrøvePåNytt,
+      revalidateOnMount: revaliderVedMount,
+    },
   );
