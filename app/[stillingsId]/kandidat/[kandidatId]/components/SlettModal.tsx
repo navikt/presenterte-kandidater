@@ -3,10 +3,13 @@
 import { useSlettKandidat } from '../../../../api/presenterte-kandidater-api/kandidat/[kandidatId]/useSlettKandidat';
 import { KandidatCvDTO } from '../../../../api/presenterte-kandidater-api/kandidatliste/[stillingsId]/kandidatliste.typer';
 import { useUseKandidatliste } from '../../../../api/presenterte-kandidater-api/kandidatliste/[stillingsId]/useKandidatliste';
+import { useApplikasjonContext } from '@/app/ApplikasjonsContext';
+import { kandidatlisterEndepunkt } from '@/app/api/presenterte-kandidater-api/kandidatlister/kandidatlister.typer';
 import { BodyLong, BodyShort, Button, Modal } from '@navikt/ds-react';
 import { logger } from '@navikt/next-logger';
 import { useRouter } from 'next/navigation';
-import { useRef } from 'react';
+import { useActionState, useRef } from 'react';
+import { useSWRConfig } from 'swr';
 
 type Props = {
   kandidatId: string;
@@ -17,25 +20,34 @@ type Props = {
 export default function Slettemodal({ cv, kandidatId, stillingsId }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const router = useRouter();
+  const { valgtOrganisasjonsnummer } = useApplikasjonContext();
+  const { mutate: oppdaterCache } = useSWRConfig();
 
   const slettAction = useSlettKandidat(kandidatId);
 
   const { mutate } = useUseKandidatliste(stillingsId);
+  const [, slettKandidat, sletter] = useActionState(handleSubmit, undefined);
 
   async function handleSubmit() {
-    slettAction.trigger().then(() => {
-      mutate().then(() => {
-        router.push(`/${stillingsId}`);
-      });
-    });
-  }
+    try {
+      await slettAction.trigger();
+    } catch (error) {
+      logger.error(error, 'Feil ved sletting av kandidat');
+      return;
+    }
 
-  if (slettAction.data) {
-    router.push(`/${stillingsId}`);
-  }
-
-  if (slettAction.error) {
-    logger.error(slettAction.error, 'Feil ved sletting av kandidat');
+    if (valgtOrganisasjonsnummer) {
+      await oppdaterCache(
+        kandidatlisterEndepunkt(valgtOrganisasjonsnummer),
+        undefined,
+      );
+    }
+    await mutate();
+    const query = new URLSearchParams();
+    if (valgtOrganisasjonsnummer) {
+      query.set('virksomhet', valgtOrganisasjonsnummer);
+    }
+    router.push(`/${stillingsId}?${query}#kandidatliste`);
   }
 
   return (
@@ -60,7 +72,7 @@ export default function Slettemodal({ cv, kandidatId, stillingsId }: Props) {
           <BodyLong>Du kan ikke angre på dette.</BodyLong>
 
           <form
-            action={handleSubmit}
+            action={slettKandidat}
             className='flex justify-end items-center gap-4'
           >
             <Button
@@ -71,7 +83,7 @@ export default function Slettemodal({ cv, kandidatId, stillingsId }: Props) {
               Avbryt
             </Button>
             <Button
-              loading={slettAction.isMutating}
+              loading={sletter}
               type='submit'
               name='handling'
               value='slett'

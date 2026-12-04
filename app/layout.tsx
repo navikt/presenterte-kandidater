@@ -1,4 +1,7 @@
-import { ApplikasjonsContextProvider } from './ApplikasjonsContext';
+import {
+  ApplikasjonsContextProvider,
+  ApplikasjonsInnhold,
+} from './ApplikasjonsContext';
 import Header from './components/Header';
 import './globals.css';
 import { hentMiljø, Miljø } from './util/miljø';
@@ -118,7 +121,7 @@ export default async function RootLayout({
                 id='maincontent'
                 className='flex flex-col max-w-[56rem] mb-12 md:mx-auto md:my-4 md:p-4'
               >
-                {children}
+                <ApplikasjonsInnhold>{children}</ApplikasjonsInnhold>
               </main>
             </div>
           </RootSuspense>

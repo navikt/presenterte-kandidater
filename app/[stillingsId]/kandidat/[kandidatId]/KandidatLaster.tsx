@@ -13,7 +13,7 @@ export interface pageProps {
 const KandidatLaster: React.FC<pageProps> = ({ stillingsId, kandidatId }) => {
   const hook = useUseKandidatliste(stillingsId);
   return (
-    <SWRLaster hook={hook}>
+    <SWRLaster hook={hook} visDataUnderOppdatering>
       {(data) => {
         const kandidat = data.kandidater.find(
           (kandidat) => kandidat.kandidat.uuid === kandidatId,

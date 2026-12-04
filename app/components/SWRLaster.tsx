@@ -7,6 +7,7 @@ import { ZodError } from 'zod';
 export interface ISWRLasterProps<T> {
   hook: SWRResponse<T, Error> | undefined;
   skeleton?: React.ReactNode;
+  visDataUnderOppdatering?: boolean;
   children: (data: T) => React.ReactNode; // Children as a function
 }
 
@@ -17,13 +18,14 @@ function isZodError(error: unknown): error is ZodError {
 const SWRLaster = <T,>({
   hook,
   skeleton,
+  visDataUnderOppdatering = false,
   children,
 }: ISWRLasterProps<T>): React.ReactElement | null => {
   if (!hook) {
     return <>{skeleton ? skeleton : <Loader />}</>;
   }
 
-  if (hook.isLoading || hook.isValidating) {
+  if (hook.isLoading || (hook.isValidating && !visDataUnderOppdatering)) {
     return <>{skeleton ? skeleton : <Loader />}</>;
   }
 
