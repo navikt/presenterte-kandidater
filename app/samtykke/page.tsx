@@ -6,16 +6,7 @@ import { useGiSamtykke } from '../api/presenterte-kandidater-api/samtykke/useGiS
 import SWRLaster from '../components/SWRLaster';
 import Tilbakelenke from '../components/TilbakeLenke';
 import { fullSidetittel, VILKÅR } from '../util/sidetittel';
-import {
-  BodyLong,
-  BodyShort,
-  Box,
-  Button,
-  Checkbox,
-  CheckboxGroup,
-  Heading,
-  Link as NavLink,
-} from '@navikt/ds-react';
+import { BodyLong, BodyShort, Box, Button, Checkbox, CheckboxGroup, Heading, Link as NavLink } from '@navikt/ds-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
@@ -135,9 +126,9 @@ export default function Samtykke() {
             </Heading>
             <ul className={'list-disc list-inside'}>
               <li>
-                CV-ene slettes automatisk seks måneder etter at de er mottatt.
-                Hvis du ikke lenger har behov for CV-ene, skal du slette dem og
-                ikke vente på den automatiske slettingen.
+                CV-ene slettes automatisk 90 dager etter at de er mottatt. Hvis
+                du ikke lenger har behov for CV-ene, skal du slette dem og ikke
+                vente på den automatiske slettingen.
               </li>
               <li>
                 Arbeidsgiver har behandlingsansvaret for personopplysningene
@@ -164,7 +155,7 @@ export default function Samtykke() {
             </BodyLong>
             <BodyLong>
               <span>Har du spørsmål, kan du kontakte oss på </span>
-              <NavLink href='https://arbeidsgiver.nav.no/kontakt-oss/'>
+              <NavLink href='https://www.nav.no/arbeidsgiver/kontaktoss'>
                 Kontakt Nav – arbeidsgiver
               </NavLink>
             </BodyLong>
