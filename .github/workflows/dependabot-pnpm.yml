@@ -16,9 +16,9 @@ jobs:
       github.actor == 'dependabot[bot]'
       && github.event.pull_request.user.login == 'dependabot[bot]'
       && github.event.pull_request.head.repo.full_name == github.repository
-    uses: navikt/toi-frontend-workflows/.github/workflows/dependabot-automerge-pnpm.yaml@cef08c1c5245cf15647c3ec151df5f79009287b6
+    uses: navikt/toi-frontend-workflows/.github/workflows/dependabot-automerge-pnpm.yaml@f4f46c89d390e0c65566f8f718a6b976d4b511dc
     with:
-      playwright-command: pnpm run test
+      playwright-script: test
       playwright-shards: 4
       deploy-workflow-filnavn: workflow.yaml
     secrets:
