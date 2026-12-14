@@ -1,17 +1,29 @@
-name: Dependabot pnpm-lockfile
+name: Dependabot automerge
 
 on:
   pull_request:
     branches: [main]
-    paths:
-      - '**/package.json'
-      - 'pnpm-lock.yaml'
+
+permissions: {}
+
+concurrency:
+  group: dependabot-automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
-  lockfile:
-    name: 🤖
-    if: ${{ github.actor == 'dependabot[bot]' }}
-    uses: navikt/toi-frontend-workflows/.github/workflows/dependabot-pnpm.yaml@v4
-    secrets: inherit
+  dependabot-automerge:
+    if: >-
+      github.actor == 'dependabot[bot]'
+      && github.event.pull_request.user.login == 'dependabot[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    uses: navikt/toi-frontend-workflows/.github/workflows/dependabot-automerge-pnpm.yaml@cef08c1c5245cf15647c3ec151df5f79009287b6
+    with:
+      playwright-command: pnpm run test
+      playwright-shards: 4
+      deploy-workflow-filnavn: workflow.yaml
+    secrets:
+      READER_TOKEN: ${{ secrets.READER_TOKEN }}
     permissions:
       contents: write
+      pull-requests: write
+      actions: write
