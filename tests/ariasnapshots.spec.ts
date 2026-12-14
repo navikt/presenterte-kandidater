@@ -101,12 +101,16 @@ test.describe('Aria-snapshots', { tag: '@a11y' }, () => {
         has: page.getByRole('radio', { name: 'Aktuell', includeHidden: true }),
       });
       await expect(vurdering).toMatchAriaSnapshot(`
-        - text: Vurdering av kandidat til stilling «Misjonærer for Gather Town»
         - radiogroup "Vurdering av kandidat til stilling «Misjonærer for Gather Town»":
+          - text: Vurdering av kandidat til stilling «Misjonærer for Gather Town»
           - radio "Til vurdering" [checked]
+          - text: Til vurdering
           - radio "Aktuell"
+          - text: Aktuell
           - radio "Ikke aktuell"
+          - text: Ikke aktuell
           - radio "Fått jobben"
+          - text: Fått jobben
       `);
     });
 

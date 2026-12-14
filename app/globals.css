@@ -1,6 +1,11 @@
 @import 'tailwindcss';
 @import '@navikt/ds-css' layer(components);
 
+/* Popupens standardlag (999) ligger under dekoratørmenyen (1000). */
+#VirksomhetsvelgerPopup {
+  z-index: 1001;
+}
+
 @media print {
   #decorator-header,
   #decorator-footer,
