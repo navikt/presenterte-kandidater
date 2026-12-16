@@ -31,14 +31,16 @@ const GruppeMedKandidater: React.FC<GruppeMedKandidaterProps> = ({
   return (
     <Accordion>
       <Accordion.Item defaultOpen={kandidaterMedGittStatus.length > 0}>
-        <Accordion.Header>
-          <div className='flex items-center gap-4'>
-            <div className='w-6 h-6'>{icon}</div>
-            <Heading level='3' size='small'>
-              {visVurdering(vurdering)} ({kandidaterMedGittStatus.length})
-            </Heading>
-          </div>
-        </Accordion.Header>
+        <h3>
+          <Accordion.Header>
+            <span className='flex items-center gap-4'>
+              <span className='w-6 h-6'>{icon}</span>
+              <Heading as='span' size='small'>
+                {visVurdering(vurdering)} ({kandidaterMedGittStatus.length})
+              </Heading>
+            </span>
+          </Accordion.Header>
+        </h3>
         <Accordion.Content>
           <ul className='list-none p-0 m-0 [overflow-wrap:anywhere]'>
             {kandidaterMedGittStatus.map((kandidat) => (
