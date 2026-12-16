@@ -51,8 +51,11 @@ export default function EndreVurdering({
         <RadioGroup
           legend={`Vurdering av kandidat til stilling «${kandidatliste.tittel}»`}
           value={vurderingValgt}
-          onChange={setVurdering}
-          readOnly={endreVurdering.isMutating}
+          onChange={(nyVurdering: ArbeidsgiversVurderingDTO) => {
+            if (!endreVurdering.isMutating) {
+              setVurdering(nyVurdering);
+            }
+          }}
         >
           {Object.values(Kandidatvurdering).map((valg) => (
             <Radio
