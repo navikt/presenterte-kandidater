@@ -6,7 +6,16 @@ import { useGiSamtykke } from '../api/presenterte-kandidater-api/samtykke/useGiS
 import SWRLaster from '../components/SWRLaster';
 import Tilbakelenke from '../components/TilbakeLenke';
 import { fullSidetittel, VILKÅR } from '../util/sidetittel';
-import { BodyLong, BodyShort, Box, Button, Checkbox, CheckboxGroup, Heading, Link as NavLink } from '@navikt/ds-react';
+import {
+  BodyLong,
+  BodyShort,
+  Box,
+  Button,
+  Checkbox,
+  CheckboxGroup,
+  Heading,
+  Link as NavLink,
+} from '@navikt/ds-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
