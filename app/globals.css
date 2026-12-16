@@ -1,6 +1,15 @@
 @import 'tailwindcss';
 @import '@navikt/ds-css' layer(components);
 
+/* Overskriften ligger mellom Accordion.Item og knappen, som Aksel ellers forventer er direkte barn. */
+.kandidatgruppe-knapp[aria-expanded='true']::after {
+  display: none;
+}
+
+.kandidatgruppe-knapp[aria-expanded='true'] .aksel-accordion__header-chevron {
+  transform: rotateX(-180deg);
+}
+
 /* Popupens standardlag (999) ligger under dekoratørmenyen (1000). */
 #VirksomhetsvelgerPopup {
   z-index: 1001;

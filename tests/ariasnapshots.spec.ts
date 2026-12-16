@@ -55,8 +55,8 @@ test.describe('Aria-snapshots', { tag: '@a11y' }, () => {
     await expect(liste).toMatchAriaSnapshot(`
       - heading "Kandidater til stilling «Misjonærer for Gather Town»" [level=2]
       - link "Se stilling"
-      - button "Til vurdering (2)" [expanded]:
-        - heading "Til vurdering (2)" [level=3]
+      - heading "Til vurdering (2)" [level=3]:
+        - button "Til vurdering (2)" [expanded]
       - list:
         - listitem:
           - link "Joare Mossby"
@@ -68,21 +68,45 @@ test.describe('Aria-snapshots', { tag: '@a11y' }, () => {
           - paragraph: "Kompetanse: Kniv, Kutting, Chopping, Koking, Knusing"
           - paragraph: "Arbeidserfaring: Kassamedarbeider, Kundeservice"
           - paragraph: "/Dato lagt til: 4\\\\. mars \\\\d+ kl\\\\. \\\\d+:\\\\d+/"
-      - button "Aktuell (1)" [expanded]:
-        - heading "Aktuell (1)" [level=3]
+      - heading "Aktuell (1)" [level=3]:
+        - button "Aktuell (1)" [expanded]
       - list:
         - listitem:
           - link "Ola Nordmann"
           - paragraph: "Kompetanse: Kniv, Kutting, Chopping, Koking, Knusing"
           - paragraph: "Arbeidserfaring: Kassamedarbeider, Kundeservice"
           - paragraph: "/Dato lagt til: 4\\\\. mars \\\\d+ kl\\\\. \\\\d+:\\\\d+/"
-      - button "Ikke aktuell (1)" [expanded]:
-        - heading "Ikke aktuell (1)" [level=3]
+      - heading "Ikke aktuell (1)" [level=3]:
+        - button "Ikke aktuell (1)" [expanded]
       - list:
         - listitem:
           - link "Utilgjengelig kandidat"
           - paragraph: Kandidaten er ikke lenger tilgjengelig
     `);
+
+    for (const [navn, antall] of [
+      ['Til vurdering (2)', 2],
+      ['Aktuell (1)', 1],
+      ['Ikke aktuell (1)', 1],
+    ] as const) {
+      const gruppeknapp = liste
+        .getByRole('heading', { name: navn, level: 3, exact: true })
+        .getByRole('button', { name: navn, exact: true });
+      const chevron = gruppeknapp.locator('.aksel-accordion__header-chevron');
+
+      await expect(gruppeknapp.locator('div')).toHaveCount(0);
+      await expect(chevron).toHaveCSS(
+        'transform',
+        'matrix3d(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)',
+      );
+      await gruppeknapp.press('Enter');
+      await expect(gruppeknapp).toHaveAttribute('aria-expanded', 'false');
+      await expect(chevron).toHaveCSS('transform', 'none');
+      await expect(liste.getByRole('listitem')).toHaveCount(4 - antall);
+      await gruppeknapp.press('Space');
+      await expect(gruppeknapp).toHaveAttribute('aria-expanded', 'true');
+      await expect(liste.getByRole('listitem')).toHaveCount(4);
+    }
   });
 
   test.describe('kandidaten', () => {
