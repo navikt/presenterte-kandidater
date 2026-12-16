@@ -32,7 +32,7 @@ const GruppeMedKandidater: React.FC<GruppeMedKandidaterProps> = ({
     <Accordion>
       <Accordion.Item defaultOpen={kandidaterMedGittStatus.length > 0}>
         <h3>
-          <Accordion.Header>
+          <Accordion.Header className='kandidatgruppe-knapp'>
             <span className='flex items-center gap-4'>
               <span className='w-6 h-6'>{icon}</span>
               <Heading as='span' size='small'>

@@ -92,10 +92,16 @@ test.describe('Aria-snapshots', { tag: '@a11y' }, () => {
       const gruppeknapp = liste
         .getByRole('heading', { name: navn, level: 3, exact: true })
         .getByRole('button', { name: navn, exact: true });
+      const chevron = gruppeknapp.locator('.aksel-accordion__header-chevron');
 
       await expect(gruppeknapp.locator('div')).toHaveCount(0);
+      await expect(chevron).toHaveCSS(
+        'transform',
+        'matrix3d(1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1)',
+      );
       await gruppeknapp.press('Enter');
       await expect(gruppeknapp).toHaveAttribute('aria-expanded', 'false');
+      await expect(chevron).toHaveCSS('transform', 'none');
       await expect(liste.getByRole('listitem')).toHaveCount(4 - antall);
       await gruppeknapp.press('Space');
       await expect(gruppeknapp).toHaveAttribute('aria-expanded', 'true');
